@@ -31,7 +31,7 @@ const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(PUBLIC_HOST
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`, ...(PUBLIC_HOST ? [`https://${PUBLIC_HOST}`] : [])]);
 const AUTH = createAuth({ title: async () => (await load()).theme?.title || "ToDo" }); // null when no password is set: no login
 // Who made a change: the actor in the log. Programs calling the API name themselves in X-Actor; everything else counts as the board
-const ACTORS = new Set(["pi", "canvas-sync", "assistant"]);
+const ACTORS = new Set(["pi", "canvas-sync", "assistant", "alma"]);
 // Frontend: Preact + htm as plain ES modules, no build step. The fonts are files in web/fonts/ and are served from there too
 const serveWeb = serveDir(join(dirname(fileURLToPath(import.meta.url)), "web"));
 
