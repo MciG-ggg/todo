@@ -86,6 +86,7 @@ export function createClient({ url = process.env.TODO_URL, passwordFile = proces
     if (p.agentNote !== undefined) agent.note = p.agentNote;
     if (Object.keys(agent).length) patch.agent = agent;
     if (p.seen) patch.seen = true;
+    if (p.priority !== undefined) patch.priority = p.priority === "" ? null : p.priority;
     if (p.repeat !== undefined || p.repeatTime !== undefined) {
       const r = p.repeat !== undefined ? L.normalizeRepeat(p.repeat) : item.repeat ? { ...item.repeat } : null;
       if (r && p.repeatTime !== undefined) r.time = p.repeatTime;
@@ -107,7 +108,7 @@ export function createClient({ url = process.env.TODO_URL, passwordFile = proces
     if (!p.group || !p.title?.trim()) throw new Error("add 需要 group 和 title");
     const before = new Set((await getDoc()).items.map((i) => i.id));
     const doc = L.normalize(await request("POST", "/api/items", {
-      group: p.group, title: p.title, note: p.note ?? "", status: p.status, due: p.due,
+      group: p.group, title: p.title, note: p.note ?? "", status: p.status, due: p.due, priority: p.priority,
       agent: p.where || p.agentNote ? { where: p.where ?? "", note: p.agentNote ?? "" } : undefined,
       waitingOn: p.waitingOn, reason: p.reason,
     }));
