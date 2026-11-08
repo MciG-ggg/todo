@@ -170,6 +170,11 @@
   }
   .item .n { color: hsl(var(--muted-foreground)); font-size: .9em; margin-top: 2px; overflow-wrap: anywhere; white-space: pre-line; }
   .item .m { color: hsl(var(--faint)); font-size: 12px; margin-top: 4px; }
+  /* Priority tag in the meta line: high is a solid tag, medium sits on gray, low is only an outline */
+  .item .m .pri { padding: 0 6px; border-radius: 5px; }
+  .item .m .pri.high { background: hsl(var(--foreground)); color: hsl(var(--background)); }
+  .item .m .pri.medium { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
+  .item .m .pri.low { border: 1px solid hsl(var(--border)); }
   .none { color: hsl(var(--faint)); font-size: 14px; padding: 10px 0 2px; }
   /* The "N more done earlier" row in a card: a line of faint text like "+ Add" that expands and collapses the items done earlier */
   .closed-more { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 10px 0 0; color: hsl(var(--faint));

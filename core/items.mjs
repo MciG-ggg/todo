@@ -17,6 +17,9 @@ import { repeatDay, repeatState } from "../web/lib/repeat.js";
 // Due date, reason, waiting on: setting one to empty deletes the field, so no empty strings are left in the data
 export const CLEARABLE = ["due", "reason", "waitingOn"];
 
+// Priority, high first. An empty string or null removes the field, like the fields above
+export const PRIORITIES = ["high", "medium", "low"];
+
 /** Adds the year to a due date written as month and day only ("1-5", "1/5", "1.5", or the Chinese month-day form): a date more
  *  than 60 days in the past counts as next year. The completed date is what gets stored, so it no longer shifts as time passes */
 export function fixDueYear(due, now = new Date()) {
@@ -71,8 +74,8 @@ export function doneToCheckIn(item) {
   delete item.doneAt;
 }
 
-/** Changes an item's status and fields. patch may hold status, title, note, due, group, repeat, agent (an object, merged in),
- *  waitingOn, reason and seen (true sets "last checked" to now).
+/** Changes an item's status and fields. patch may hold status, title, note, due, group, repeat, priority, agent (an object,
+ *  merged in), waitingOn, reason and seen (true sets "last checked" to now).
  *  Given doc, handing the item off to an agent (or changing where it runs) also records the place. Returns { field: [old, new] } */
 export function applyPatch(item, patch, doc) {
   const changes = {};
@@ -88,6 +91,18 @@ export function applyPatch(item, patch, doc) {
     } else if (patch[key] !== item[key]) {
       changes[key] = [item[key] ?? null, patch[key]];
       item[key] = patch[key];
+    }
+  }
+  // Priority: one of PRIORITIES; an empty string or null removes the field
+  if (patch.priority !== undefined) {
+    if (patch.priority === "" || patch.priority === null) {
+      if (item.priority) changes.priority = [item.priority, null];
+      delete item.priority;
+    } else if (!PRIORITIES.includes(patch.priority)) {
+      throw invalid(`未知优先级：${patch.priority}`);
+    } else if (patch.priority !== item.priority) {
+      changes.priority = [item.priority ?? null, patch.priority];
+      item.priority = patch.priority;
     }
   }
   if (patch.group !== undefined) {
@@ -154,14 +169,14 @@ export function rememberDismissed(doc, items) {
 
 /** Adds an item: group is a card id or part of a card title, and the item goes last in that card. Status, due date, agent
  *  hand-off and the rest go through applyPatch */
-export function addItem(doc, { group, title, note = "", status, due, agent, waitingOn, reason, repeat } = {}) {
+export function addItem(doc, { group, title, note = "", status, due, agent, waitingOn, reason, repeat, priority } = {}) {
   const g = findGroup(doc, group);
   if (!g) throw invalid(`没有这个分组：${group}`);
   if (!String(title ?? "").trim()) throw invalid("要有标题");
   const t = nowIso();
   const item = { id: newId(), group: g.id, title: String(title).trim(), status: "todo", note, order: nextOrder(itemsOf(doc, g.id)), createdAt: t, updatedAt: t };
   doc.items.push(item);
-  applyPatch(item, { due, repeat, status: status && status !== "todo" ? status : undefined, agent, waitingOn, reason }, doc);
+  applyPatch(item, { due, repeat, priority, status: status && status !== "todo" ? status : undefined, agent, waitingOn, reason }, doc);
   return { op: "add", id: item.id, title: item.title, group: item.group, status: item.status };
 }
 

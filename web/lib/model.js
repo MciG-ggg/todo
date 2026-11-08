@@ -9,6 +9,12 @@ const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
 export const sections = (doc) => [...doc.sections].sort(byOrder);
 export const groupsOf = (doc, sid) => doc.groups.filter((g) => g.section === sid).sort(byOrder);
 export const itemsOf = (doc, gid) => doc.items.filter((i) => i.group === gid).sort(byOrder);
+// Priority order for display (the values are checked in core/items.mjs): high, medium, low, then none
+const PRIORITY_RANK = { high: 0, medium: 1, low: 2 };
+export const byPriority = (a, b) => (PRIORITY_RANK[a.priority] ?? 3) - (PRIORITY_RANK[b.priority] ?? 3) || byOrder(a, b);
+/** The card's items as a card shows them: priority first, then order. itemsOf stays the plain order-only list (new items and
+ *  moves use it to work out their order) */
+export const sortedItems = (doc, gid) => doc.items.filter((i) => i.group === gid).sort(byPriority);
 export const groupOf = (doc, id) => doc.groups.find((g) => g.id === id);
 export const sectionOf = (doc, id) => doc.sections.find((s) => s.id === id);
 

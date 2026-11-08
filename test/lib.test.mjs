@@ -73,6 +73,35 @@ test("applyPatch: an empty due date, reason or waiting-on removes the field", ()
   assert.equal("due" in it, false);
 });
 
+test("priority: set, change and clear it; a value that is not high / medium / low is refused", () => {
+  assert.deepEqual(L.PRIORITIES, ["high", "medium", "low"]);
+  const doc = docWith([{ id: "a", group: "g", title: "t", status: "todo" }]);
+  const it = doc.items[0];
+  assert.deepEqual(L.applyPatch(it, { priority: "high" }), { priority: [null, "high"] });
+  assert.deepEqual(L.applyPatch(it, { priority: "low" }), { priority: ["high", "low"] });
+  assert.deepEqual(L.applyPatch(it, { priority: "" }), { priority: ["low", null] });
+  assert.equal("priority" in it, false, "an empty string removes the field");
+  L.applyPatch(it, { priority: "medium" });
+  assert.deepEqual(L.applyPatch(it, { priority: null }), { priority: ["medium", null] });
+  assert.equal("priority" in it, false, "null removes the field too");
+  assert.throws(() => L.applyPatch(it, { priority: "urgent" }), /未知优先级/);
+  assert.equal("priority" in it, false, "a refused value changes nothing");
+  const log = L.addItem(doc, { group: "g", title: "new", priority: "medium" });
+  assert.equal(doc.items.find((i) => i.id === log.id).priority, "medium");
+});
+
+test("sortedItems: higher priority first within a card, ties in order; itemsOf keeps its plain order", () => {
+  const doc = docWith([
+    { id: "n", group: "g", title: "none", status: "todo", order: 5 },
+    { id: "l", group: "g", title: "low", status: "todo", order: 10, priority: "low" },
+    { id: "m", group: "g", title: "medium", status: "todo", order: 20, priority: "medium" },
+    { id: "h2", group: "g", title: "high, later", status: "todo", order: 30, priority: "high" },
+    { id: "h1", group: "g", title: "high, first", status: "todo", order: 40, priority: "high" },
+  ]);
+  assert.deepEqual(L.sortedItems(doc, "g").map((i) => i.id), ["h2", "h1", "m", "l", "n"]);
+  assert.deepEqual(L.itemsOf(doc, "g").map((i) => i.id), ["n", "l", "m", "h2", "h1"], "itemsOf is still order only: new items and moves work out their order from it");
+});
+
 test("applyPatch: handing off to an agent or changing where it runs counts as using a place; editing the title does not", () => {
   const doc = docWith([{ id: "a", group: "g", title: "t", status: "todo" }]);
   const it = doc.items[0];

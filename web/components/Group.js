@@ -2,13 +2,11 @@ import { html, useState, useEffect, useLayoutEffect, useRef } from "../vendor/pr
 import { useBoard } from "./ctx.js";
 import { Md, AutoText, AddInline, FormActions, MoveTools, useForm, useAutoFocus, onEnter } from "./ui.js";
 import { ItemRow } from "./Item.js";
-import { OPEN, itemsOf, sectionOf, sections } from "../lib/model.js";
+import { OPEN, byPriority, sortedItems, sectionOf, sections } from "../lib/model.js";
 import { StatusIcon } from "./icons.js";
 import { closedModeOf, splitClosed, visibleClosed } from "../lib/done.js";
 import { motionOf, reducedMotion, STRIKE_MS, ERASE_MS, MOVE_MS, WINDOW_MS } from "../lib/motion.js";
 import { useFold } from "./useFold.js";
-
-const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
 
 // The text part of a row (title, note, the small meta line). Heights are held on this element, so an extra meta line stays
 // hidden as a whole line instead of half showing
@@ -32,15 +30,15 @@ function settleHeight(n) {
 }
 
 // A card: one workstream, or one group of items within a section. no: the number assigned by position (only when a section
-// has two or more cards), which follows reordering. Open items stay on top in their original order, done items follow, newest first; in the "recent" mode
-// only items done in the last few days stay, and older ones collapse into one line, "N more done earlier", that expands on
-// click (see web/lib/done.js)
+// has two or more cards), which follows reordering. Open items stay on top, priority first and then their own order; done items
+// follow, newest first; in the "recent" mode only items done in the last few days stay, and older ones collapse into one line,
+// "N more done earlier", that expands on click (see web/lib/done.js)
 export function GroupCard({ group: g, single, no = 0 }) {
   const { doc, ui, setUi, act } = useBoard();
   const [expanded, setExpanded] = useState(false);
   const [, bump] = useState(0);
   const listRef = useRef(null), lastPos = useRef(null), lastH = useRef(null), lingerPrev = useRef(new Set());
-  const all = itemsOf(doc, g.id), open = all.filter((i) => OPEN.includes(i.status));
+  const all = sortedItems(doc, g.id), open = all.filter((i) => OPEN.includes(i.status));
   const closed = visibleClosed(all, doc.theme, { expanded });
   // The item being edited, or one located from the calendar or "recently done", is shown even if collapsed (so the editor
   // can open and the highlight can be seen)
@@ -49,7 +47,7 @@ export function GroupCard({ group: g, single, no = 0 }) {
   // Items just closed that the card does not keep (closedMode "none", or dropped items in "recent") stay in place a little
   // longer and leave after the strike-through and fold animations
   const lingering = all.filter((i) => !OPEN.includes(i.status) && !hidden.includes(i) && !closed.includes(i) && motionOf(i.id) === "close");
-  const shown = [...(lingering.length ? [...open, ...lingering].sort(byOrder) : open), ...closed, ...hidden];
+  const shown = [...(lingering.length ? [...open, ...lingering].sort(byPriority) : open), ...closed, ...hidden];
   const lingerKey = lingering.map((i) => i.id).join("|");
   // Closed items coming and going (expanding "done earlier", collapsing it, a located item revealed and hidden again) unfold
   // and fold one after another. Items whose status just changed (strike-through, slide) and items just hidden (closedMode

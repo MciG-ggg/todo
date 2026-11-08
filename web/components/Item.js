@@ -39,8 +39,10 @@ function Due({ item: i }) {
 }
 
 // The small meta line
+const PRIORITY_TEXT = { high: "高优先级", medium: "中优先级", low: "低优先级" };
 function metaOf(i) {
   const meta = [];
+  if (i.priority) meta.push(html`<span class=${`pri ${i.priority}`}>${PRIORITY_TEXT[i.priority]}</span>`);
   if (i.due) meta.push(html`<${Due} item=${i} />`);
   // Synced from Canvas: link to the assignment page
   if (/^https:\/\//.test(i.source?.url ?? "")) meta.push(html`<a class="src" href=${i.source.url} target="_blank" rel="noopener noreferrer">Canvas</a>`);
@@ -102,14 +104,14 @@ export function ItemRow({ item: i, exiting = false, enter = null, leave = null }
 // dropped, and which card it is in. Saved only on Save (except repeat, which is saved as soon as it changes)
 export function ItemForm({ item: i }) {
   const { doc, act, setPop, openPop } = useBoard();
-  const { f, set, bind } = useForm({ title: i.title, note: i.note ?? "", due: i.due ?? "", where: i.agent?.where ?? "", anote: i.agent?.note ?? "", waitingOn: i.waitingOn ?? "", reason: i.reason ?? "", group: i.group });
+  const { f, set, bind } = useForm({ title: i.title, note: i.note ?? "", due: i.due ?? "", where: i.agent?.where ?? "", anote: i.agent?.note ?? "", waitingOn: i.waitingOn ?? "", reason: i.reason ?? "", priority: i.priority ?? "", group: i.group });
   const box = useRef(null), first = useRef(null), dueRef = useRef(null);
   useEffect(() => {
     first.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }, []);
   const save = () => {
-    const p = { title: f.title.trim(), note: f.note.trim(), due: f.due.trim(), group: f.group };
+    const p = { title: f.title.trim(), note: f.note.trim(), due: f.due.trim(), priority: f.priority, group: f.group };
     if (i.status === "agent") p.agent = { where: f.where.trim(), note: f.anote.trim() };
     if (i.status === "waiting") p.waitingOn = f.waitingOn.trim();
     if (i.status === "dropped") p.reason = f.reason.trim();
@@ -135,6 +137,13 @@ export function ItemForm({ item: i }) {
       <input class="input" ...${bind("anote")} onKeyDown=${enter} placeholder="它在做什么、回来要看什么" />` : null}
     ${i.status === "waiting" ? html`<input class="input" ...${bind("waitingOn")} onKeyDown=${enter} placeholder="在等谁、等什么" />` : null}
     ${i.status === "dropped" ? html`<input class="input" ...${bind("reason")} onKeyDown=${enter} placeholder="为什么不做了" />` : null}
+    <label>优先级</label>
+    <select class="input" value=${f.priority} onChange=${(e) => set("priority", e.target.value)}>
+      <option value="">无</option>
+      <option value="high">高</option>
+      <option value="medium">中</option>
+      <option value="low">低</option>
+    </select>
     <label>放在</label>
     <select class="input" value=${f.group} onChange=${(e) => set("group", e.target.value)}>
       ${allCards(doc).map((g) => html`<option key=${g.id} value=${g.id}>${cardPath(doc, g)}</option>`)}
