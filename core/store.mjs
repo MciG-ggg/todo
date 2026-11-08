@@ -31,7 +31,7 @@ const MIGRATIONS = [`
   CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- value: JSON
   CREATE INDEX cards_by_section ON cards (section_id);
   CREATE INDEX items_by_card ON items (card_id);
-`];
+`, `ALTER TABLE items ADD COLUMN priority TEXT;`];
 
 // ---- The document and its rows ----
 
@@ -58,7 +58,7 @@ function rowsOf(doc) {
       created_at: i.createdAt, updated_at: i.updatedAt, done_at: i.doneAt, due: i.due, reason: i.reason, waiting_on: i.waitingOn,
       repeat_days: json(i.repeat?.days), repeat_time: i.repeat?.time,
       agent_where: i.agent?.where, agent_note: i.agent?.note, agent_since: i.agent?.since, agent_last_seen: i.agent?.lastSeen,
-      source: json(i.source),
+      source: json(i.source), priority: i.priority,
     })),
     check_ins: doc.items.flatMap((i) => (i.doneDates ?? []).map((day) => ({ item_id: i.id, day }))),
     places: doc.places.map((p) => row({ name: p.name, last_used: p.lastUsed, uses: p.uses, added_at: p.addedAt })),
@@ -84,6 +84,7 @@ function docOf(rows) {
         agent: Object.keys(agent).length ? agent : null,
         doneDates: days.get(r.id)?.map((c) => c.day),
         source: r.source && JSON.parse(r.source),
+        priority: r.priority,
       });
     }),
     places: rows.places.map((r) => ({ name: r.name, lastUsed: r.last_used, uses: r.uses, ...present({ addedAt: r.added_at }) })),
