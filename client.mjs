@@ -14,6 +14,13 @@ export function readPassword(file) {
 
 const when = (iso) => (iso ? iso.replace("T", " ").slice(0, 16) : "—");
 
+// 备注可能是一整份设计文档，列表里只留第一行有话说的，全文在网页的详情抽屉里
+const brief = (s) => {
+  const lines = String(s ?? "").split("\n").map((l) => l.trim());
+  const one = lines.find((l) => l && !/^[#|>*\-\d]/.test(l)) ?? lines.find((l) => l) ?? "";
+  return one.length > 80 ? `${one.slice(0, 80)}…` : one;
+};
+
 export function createClient({ url = process.env.TODO_URL, passwordFile = process.env.TODO_PASSWORD_FILE, password = passwordFile ? readPassword(passwordFile) : "",
   mirror = process.env.TODO_MIRROR, actor = "pi", timeoutMs = 15_000 } = {}) {
   if (!url) throw new Error("没设看板的地址（url 或 TODO_URL）");
@@ -60,7 +67,7 @@ export function createClient({ url = process.env.TODO_URL, passwordFile = proces
       lines.push(`## ${g.title}（${g.id}）`);
       for (const i of items) {
         const a = i.status === "agent" && i.agent ? `｜挂在：${i.agent.where || "没写"}｜上次看 ${when(i.agent.lastSeen)}` : "";
-        lines.push(`- [${i.id}] ${L.ICON[i.status]} ${i.title}（${L.LABEL[i.status]}）${a}${i.due ? `｜截止：${i.due}` : ""}${i.note ? `｜${i.note}` : ""}`);
+        lines.push(`- [${i.id}] ${L.ICON[i.status]} ${i.title}（${L.LABEL[i.status]}）${a}${i.due ? `｜截止：${i.due}` : ""}${i.note ? `｜${brief(i.note)}` : ""}`);
       }
     }
     return lines.join("\n") || "没有条目。";
