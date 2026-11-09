@@ -8,6 +8,7 @@ import { repeatLabel, repeatState, agentActive } from "../lib/repeat.js";
 import { SHORT, OPEN, allCards, cardPath } from "../lib/model.js";
 import { dueInfo } from "../lib/due.js";
 import { stripMd } from "../lib/md.js";
+import { isDocNote } from "../lib/doc.js";
 import { ago } from "../lib/time.js";
 import { motionOf, handedOff, reducedMotion, STRIKE_MS, MOVE_MS } from "../lib/motion.js";
 import { useFoldAnim, staggerOf } from "./useFold.js";
@@ -39,7 +40,7 @@ function Due({ item: i }) {
 }
 
 // The small meta line
-const PRIORITY_TEXT = { high: "高优先级", medium: "中优先级", low: "低优先级" };
+export const PRIORITY_TEXT = { high: "高优先级", medium: "中优先级", low: "低优先级" };
 function metaOf(i) {
   const meta = [];
   if (i.priority) meta.push(html`<span class=${`pri ${i.priority}`}>${PRIORITY_TEXT[i.priority]}</span>`);
@@ -88,7 +89,9 @@ export function ItemRow({ item: i, exiting = false, enter = null, leave = null }
     <${Pill} item=${i} />
     <div class="body">
       <div class="t"><${Md} text=${i.title} /></div>
-      ${i.note ? html`<div class="n"><${Md} text=${i.note} /></div>` : null}
+      ${i.note ? html`<div class="n">${isDocNote(i.note)
+        ? html`<button class="dlink" onClick=${() => setUi({ detail: i.id })}>详情 ▸</button>`
+        : html`<${Md} text=${i.note} />`}</div>` : null}
       ${meta.length ? html`<div class="m">${meta}</div>` : null}
     </div>
     <div class="tools">
@@ -123,7 +126,7 @@ export function ItemForm({ item: i }) {
   const enter = onEnter(save);
   return html`<div class="form" ref=${box}>
     <input class="input" ref=${first} ...${bind("title")} onKeyDown=${enter} placeholder="要做的事" />
-    <${AutoText} ...${bind("note")} placeholder="备注" />
+    <${AutoText} ...${bind("note")} placeholder="备注（写得长的会收进「详情」里，不占卡片）" />
     ${i.repeat?.days?.length && !i.due ? null : html`<div class="duewrap">
       <input class="input" ref=${dueRef} ...${bind("due")} onKeyDown=${enter} placeholder="截止：无" />
       <button class="duebtn" data-pop-anchor title="选日期" onClick=${pickDue}><${CalIcon} /></button>

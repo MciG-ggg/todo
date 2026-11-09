@@ -169,6 +169,10 @@
     .item.just-closed .t > span, .item.just-opened .t > span, .item.just-closed .pill .si, .item.located, .item.located2 { animation: none; }
   }
   .item .n { color: hsl(var(--muted-foreground)); font-size: .9em; margin-top: 2px; overflow-wrap: anywhere; white-space: pre-line; }
+  /* 长备注不留在卡片上，这一行打开详情抽屉 */
+  .item .n .dlink { padding: 0; border: 0; background: transparent; color: inherit; font-size: inherit; cursor: pointer;
+    text-decoration: underline dashed; text-underline-offset: 3px; }
+  @media (hover: hover) { .item .n .dlink:hover { color: var(--accent); } }
   .item .m { color: hsl(var(--faint)); font-size: 12px; margin-top: 4px; }
   /* Priority tag in the meta line: high is a solid tag, medium sits on gray, low is only an outline */
   .item .m .pri { padding: 0 6px; border-radius: 5px; }
@@ -318,6 +322,28 @@
   .drawer-head { display: flex; align-items: center; }
   .drawer h2 { margin: 0 0 4px; font-size: 1.25em; }
   .drawer h4 { margin: 22px 0 8px; font-size: 13px; color: hsl(var(--faint)); letter-spacing: 1px; font-weight: 700; }
+  /* 详情抽屉比设置抽屉宽：里面是整份设计文档，窄栏里表格和代码行都不好读；底子也更实一点，读长文时背后的字不晃眼 */
+  .drawer.detail { width: min(720px, calc(100vw - 24px)); --dalpha: .97; --dfilter: none; }
+  /* 详情抽屉：标题下的一行元信息，正文按 Markdown 块渲染；表格太宽时自己横向滚动 */
+  .detail .dmeta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 2px 0 14px; color: hsl(var(--faint)); font-size: 12.5px; }
+  .detail .doc { line-height: 1.7; overflow-wrap: anywhere; }
+  .detail .doc > :first-child { margin-top: 0; }
+  .detail .doc h2, .detail .doc h3, .detail .doc h4, .detail .doc h5, .detail .doc h6 { margin: 1.4em 0 .5em; line-height: 1.35; }
+  .detail .doc h2 { font-size: 1.3em; }
+  .detail .doc h3 { font-size: 1.15em; }
+  .detail .doc h4, .detail .doc h5, .detail .doc h6 { font-size: 1em; }
+  .detail .doc p { margin: .7em 0; }
+  .detail .doc ul, .detail .doc ol { margin: .7em 0; padding-left: 1.6em; }
+  .detail .doc li { margin: .2em 0; }
+  .detail .doc table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .9em 0; }
+  .detail .doc th, .detail .doc td { border: 1px solid hsl(var(--border)); padding: 5px 10px; text-align: left; vertical-align: top; }
+  .detail .doc th { background: hsl(var(--secondary)); font-weight: 600; }
+  .detail .doc pre { margin: .9em 0; padding: 10px 12px; background: hsl(var(--secondary)); border: 1px solid hsl(var(--border)); border-radius: 8px; overflow-x: auto; }
+  .detail .doc code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", monospace;
+    font-size: .88em; padding: 1px 5px; border-radius: 5px; background: hsl(var(--secondary)); }
+  .detail .doc pre code { padding: 0; border-radius: 0; background: transparent; }
+  .detail .doc blockquote { margin: .9em 0; padding: 2px 14px; border-left: 3px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+  .detail .doc hr { border: 0; border-top: 1px solid hsl(var(--border)); margin: 1.2em 0; }
   .field { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; margin: 8px 0; font-size: 14px; }
   .field > span { color: hsl(var(--muted-foreground)); }
   .seg { display: inline-flex; justify-self: start; border: 1px solid hsl(var(--border)); border-radius: 8px; overflow: hidden; }

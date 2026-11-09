@@ -16,16 +16,18 @@ import { DoneBlock } from "./Done.js";
 import { Goals } from "./Goals.js";
 import { Toc } from "./Toc.js";
 import { Settings } from "./Settings.js";
+import { Detail } from "./Detail.js";
 import { Popover } from "./Popover.js";
 
 // The whole board: the data (useDoc), transient page state (ui, the open popover, the toast at the bottom) and the blocks
 // from top to bottom. These reach the components through Ctx (see ctx.js for what each one is)
 export function App() {
-  const [ui, setUiState] = useState({ editMode: false, editing: null, adding: null, settings: false, locate: null });
+  const [ui, setUiState] = useState({ editMode: false, editing: null, adding: null, settings: false, detail: null, locate: null });
   const [pop, setPop] = useState(null);
   // A closed popover stays a moment longer to animate out (the menu fades, the sheet slides down); it cannot be clicked then
   const [shownPop, popLeaving] = useLingering(pop, reducedMotion() ? 0 : 220);
   const [drawerOn, drawerShown] = usePresence(!!ui.settings, 300);
+  const [detailOn, detailShown] = usePresence(!!ui.detail, 300);
   const busy = !!(ui.editing || ui.adding || pop || ui.settings);
   const { doc, err, reload, save } = useDoc(busy);
   const [toastMsg, toast] = useToast();
@@ -60,6 +62,7 @@ export function App() {
 
   if (!doc) return html`<main><div class="container"><div class="card" style="margin-top:40px">${err ? `读不到数据：${err}` : "加载中……"}</div></div></main>`;
   const t = doc.theme || {};
+  const detailItem = ui.detail ? doc.items.find((i) => i.id === ui.detail) : null;
   const ctx = { doc, ui, setUi, call, act: actions(call), toast, reload, pop, setPop, openPop, locate };
   return html`<${Ctx.Provider} value=${ctx}>
     <${Header} />
@@ -76,6 +79,7 @@ export function App() {
     </div></main>
     ${t.showToc !== false ? html`<${Toc} />` : null}
     ${drawerOn ? html`<${Settings} shown=${drawerShown} />` : null}
+    ${detailOn && detailItem ? html`<${Detail} item=${detailItem} shown=${detailShown} />` : null}
     ${shownPop ? html`<${Ctx.Provider} value=${{ ...ctx, pop: shownPop }}><${Popover} key=${popKey(shownPop)} leaving=${popLeaving} /><//>` : null}
     <div class=${`toast ${toastMsg ? "show" : ""}`}>${toastMsg}</div>
   <//>`;
@@ -93,19 +97,20 @@ function useToast() {
 }
 
 // Written on <html> for the stylesheet: data-editing="1" during layout editing; on phones, the lock class while the settings
-// drawer or a bottom sheet is open, so the page behind does not scroll
+// or detail drawer (or a bottom sheet) is open, so the page behind does not scroll
 function usePageState(ui, pop) {
   useEffect(() => { document.documentElement.dataset.editing = ui.editMode ? "1" : "0"; }, [ui.editMode]);
-  useEffect(() => { document.documentElement.classList.toggle("lock", !!(ui.settings || pop) && isPhone()); }, [ui.settings, !!pop]);
+  useEffect(() => { document.documentElement.classList.toggle("lock", !!(ui.settings || ui.detail || pop) && isPhone()); }, [ui.settings, ui.detail, !!pop]);
 }
 
-// Esc backs out one layer at a time (popover → settings drawer → editor → located item); a click outside closes the popover
-// and clears the located item
+// Esc backs out one layer at a time (popover → detail drawer → settings drawer → editor → located item); a click outside closes
+// the popover and clears the located item
 function useEscapeAndOutside({ pop, setPop, ui, setUi }) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== "Escape") return;
       if (pop) return setPop(null);
+      if (ui.detail) return setUi({ detail: null });
       if (ui.settings) return setUi({ settings: false });
       if (ui.editing || ui.adding) return setUi({ editing: null, adding: null });
       if (ui.locate) setUi({ locate: null });
@@ -117,5 +122,5 @@ function useEscapeAndOutside({ pop, setPop, ui, setUi }) {
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
     return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
-  }, [pop, ui.settings, ui.editing, ui.adding, ui.locate]);
+  }, [pop, ui.detail, ui.settings, ui.editing, ui.adding, ui.locate]);
 }
