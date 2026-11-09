@@ -33,6 +33,7 @@ const HELP = `todo — 看板的命令行前端
   set <id>                       改条目
   done <id>                      标记做完
   check <id> [--date YYYY-MM-DD] 打卡
+  comment <id> "文本"            给条目录评论
   move <id> up|down              在卡片内排序
   rm <id>                        删除
 
@@ -58,7 +59,7 @@ set 的选项：--status --title --note --due --priority --group --seen
   顶层：ok command generatedAt rev server items sections warnings
   item：id title status statusLabel group groupTitle section sectionTitle priority due dueRel
         note noteBrief repeatLabel scheduled doneToday streak streakUnit where agentActive stale order updatedAt
-        waitingOn reason agent repeat
+        waitingOn reason agent repeat comments
   失败：{ok:false, error}，退出码 1
 
 状态：todo doing agent waiting done dropped
@@ -147,6 +148,7 @@ function viewOf(doc, it) {
     reason: it.reason ?? "",
     agent: it.agent ? { where: (it.agent.where ?? "").trim(), note: it.agent.note ?? "", since: it.agent.since ?? "", lastSeen: it.agent.lastSeen ?? "" } : null,
     repeat: it.repeat ?? null,
+    comments: it.comments ?? [],
   };
 }
 
@@ -234,6 +236,10 @@ function printDetail(v) {
   if (v.agent?.note) out(`Agent 备注：${v.agent.note}`);
   out("备注：");
   out(v.note || "（没有）");
+  if (v.comments.length) {
+    out(`评论（${v.comments.length}）：`);
+    for (const c of v.comments) out(`  ${c.actor} · ${ago(c.ts)}：${c.text}`);
+  }
 }
 
 function agentSuffix(v) {
@@ -497,6 +503,19 @@ const COMMANDS = {
       const date = opts.date ?? added[added.length - 1] ?? L.repeatState(after)?.key ?? L.ymd(new Date());
       const v = viewOf(doc, after);
       return { doc, items: [v], human: () => out(`已打卡：[${v.id}] ${v.title}（${date}）`) };
+    },
+  },
+
+  comment: {
+    options: [],
+    run: async ({ client, pos }) => {
+      if (pos.length < 2) throw new Error(`comment 需要：<id或标题片段> "文本"`);
+      const doc0 = await client.getDoc();
+      const it = findOrFail(doc0, pos[0]);
+      await client.comment({ item: it.id, text: pos.slice(1).join(" ") });
+      const { doc, it: after } = await refetch(client, it.id);
+      const v = viewOf(doc, after);
+      return { doc, items: [v], human: () => out(`已评论：[${v.id}] ${v.title}`) };
     },
   },
 

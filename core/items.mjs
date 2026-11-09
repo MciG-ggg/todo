@@ -8,6 +8,7 @@
 // is done is worked out in web/lib/repeat.js (the same code the browser uses).
 // Recurring items are never "done": setting done only records a check-in for today.
 import { invalid } from "./errors.mjs";
+import { currentActor } from "./actor.mjs";
 import { nowIso, newId, nextOrder, moveIn, getItem, findGroup } from "./doc.mjs";
 import { touchPlace } from "./places.mjs";
 import { ORDER, OPEN, itemsOf } from "../web/lib/model.js";
@@ -207,4 +208,20 @@ export function moveItem(doc, id, { dir, within } = {}) {
   const item = getItem(doc, id);
   const list = itemsOf(doc, item.group).filter((i) => within !== "open" || OPEN.includes(i.status) || i.id === id);
   return moveIn(list, id, dir) ? { op: "move", id, dir } : null;
+}
+
+// A comment is a short note on the work being done, so it stays a few lines; anything longer belongs in the note
+const COMMENT_MAX = 2000;
+
+/** Adds a comment to an item, signed with actor (the writer's name; the actor of the current change when not given). Returns
+ *  one log entry */
+export function addComment(doc, id, { text, actor } = {}) {
+  const item = getItem(doc, id);
+  const body = String(text ?? "").trim();
+  if (!body) throw invalid("评论不能是空的");
+  if (body.length > COMMENT_MAX) throw invalid(`评论最多 ${COMMENT_MAX} 个字`);
+  const comment = { ts: nowIso(), actor: actor ?? currentActor(), text: body };
+  item.comments = [...(item.comments ?? []), comment];
+  item.updatedAt = comment.ts;
+  return { op: "comment", id, text: body };
 }

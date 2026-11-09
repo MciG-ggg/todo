@@ -48,6 +48,7 @@ function metaOf(i) {
   // Synced from Canvas: link to the assignment page
   if (/^https:\/\//.test(i.source?.url ?? "")) meta.push(html`<a class="src" href=${i.source.url} target="_blank" rel="noopener noreferrer">Canvas</a>`);
   if (i.repeat?.days?.length) meta.push(html`<${RepeatBadge} item=${i} />`);
+  if (i.comments?.length) meta.push(`💬 ${i.comments.length}`);
   // When a recurring item is done for today its agent is idle: show only where it runs, not how long ago it was checked
   if (i.status === "agent") meta.push(agentActive(i) ? `挂在 ${stripMd(i.agent?.where) || "没写"} · ${ago(i.agent?.lastSeen)}看过` : `挂在 ${stripMd(i.agent?.where) || "没写"}`);
   if (i.status === "waiting" && i.waitingOn) meta.push(`在等 ${i.waitingOn}`);

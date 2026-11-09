@@ -344,6 +344,13 @@
   .detail .doc pre code { padding: 0; border-radius: 0; background: transparent; }
   .detail .doc blockquote { margin: .9em 0; padding: 2px 14px; border-left: 3px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); }
   .detail .doc hr { border: 0; border-top: 1px solid hsl(var(--border)); margin: 1.2em 0; }
+  /* 详情抽屉里的评论：新的在上面，每条一行署名和时间，正文按行内 Markdown 渲染；只读，增删走 CLI 和 API */
+  .detail .comments { margin-top: 22px; }
+  .detail .comment { padding: 9px 0; border-top: 1px solid hsl(var(--border)); }
+  .detail .cmeta { display: flex; gap: 8px; margin-bottom: 3px; color: hsl(var(--faint)); font-size: 12px; }
+  .detail .cactor { font-weight: 600; color: hsl(var(--muted-foreground)); }
+  .detail .ctext { line-height: 1.6; overflow-wrap: anywhere; }
+  .detail .cempty { color: hsl(var(--faint)); font-size: 13px; }
   .field { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; margin: 8px 0; font-size: 14px; }
   .field > span { color: hsl(var(--muted-foreground)); }
   .seg { display: inline-flex; justify-self: start; border: 1px solid hsl(var(--border)); border-radius: 8px; overflow: hidden; }

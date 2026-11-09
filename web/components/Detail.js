@@ -3,6 +3,7 @@ import { useBoard } from "./ctx.js";
 import { Md } from "./ui.js";
 import { LABEL, groupOf, cardName } from "../lib/model.js";
 import { mdBlock } from "../lib/md.js";
+import { ago } from "../lib/time.js";
 // 优先级中文名直接复用 Item.js 里的 PRIORITY_TEXT（常量留在 Item.js，只加了 export），免得两处各写一份
 import { PRIORITY_TEXT } from "./Item.js";
 
@@ -16,6 +17,8 @@ export function Detail({ item: i, shown }) {
   // 剪贴板在非安全上下文里可能整个不存在，所以先问一句再写
   const copy = () => (navigator.clipboard?.writeText(i.note ?? "") ?? Promise.reject())
     .then(() => toast("已复制 Markdown"), () => toast("复制失败"));
+  // 新的评论在上面：agent 刚留下的进展先看到
+  const comments = [...(i.comments ?? [])].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
   return html`<div class=${`drawer-mask ${shown ? "on" : ""}`} onClick=${close}></div>
   <aside class=${`drawer detail ${shown ? "on" : ""}`}>
     <div class="drawer-head"><h2><${Md} text=${i.title} /></h2><span class="grow"></span><button class="tbtn" onClick=${close}>关闭</button></div>
@@ -27,6 +30,13 @@ export function Detail({ item: i, shown }) {
       ${g ? html`<span>${cardName(doc, g)}</span>` : null}
     </div>
     <div class="doc" dangerouslySetInnerHTML=${{ __html: mdBlock(i.note) }}></div>
+    <div class="comments">
+      <h4>评论${comments.length ? `（${comments.length}）` : ""}</h4>
+      ${comments.length ? comments.map((c, k) => html`<div class="comment" key=${k}>
+        <div class="cmeta"><span class="cactor">${c.actor}</span><span>${ago(c.ts)}</span></div>
+        <${Md} text=${c.text} tag="div" class="ctext" />
+      </div>`) : html`<div class="cempty">（没有评论）</div>`}
+    </div>
     <div class="row">
       <button class="btn dark" onClick=${edit}>编辑</button>
       <button class="btn" onClick=${copy}>复制 Markdown</button>

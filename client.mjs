@@ -124,5 +124,16 @@ export function createClient({ url = process.env.TODO_URL, passwordFile = proces
     return it ? `已添加：[${it.id}] ${it.title}（${g?.title ?? it.group}，${L.LABEL[it.status]}）` : "已添加";
   }
 
-  return { url: base, request, getDoc, status, groups, list, set, add };
+  /** 给一条加评论：p.item 是 id 或标题片段，p.text 是评论内容。评论单独走一个方法，因为一次只追加一条，不跟 set 的字段合并混在一起 */
+  async function comment(p) {
+    if (!p.item) throw new Error("comment 需要 item（id 或标题片段）");
+    if (!String(p.text ?? "").trim()) throw new Error("comment 需要 text");
+    const doc = await getDoc();
+    const item = L.findItem(doc, p.item);
+    if (!item) throw new Error(`找不到：${p.item}`);
+    await request("POST", `/api/items/${encodeURIComponent(item.id)}/comments`, { text: p.text });
+    return `已评论：[${item.id}] ${item.title}`;
+  }
+
+  return { url: base, request, getDoc, status, groups, list, set, add, comment };
 }

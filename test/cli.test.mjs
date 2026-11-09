@@ -75,6 +75,29 @@ test("add：板上真的多了一条", async () => {
   assert.equal(after, before + 1);
 });
 
+test("comment：加评论，--json 里对应条目的 comments 多一条", async () => {
+  const before = asJson(await run(["get", "a", "--json"])).items[0].comments.length;
+  const j = asJson(await run(["comment", "a", "已跑通 B1/B2，吞吐 0.0681 task/s", "--actor", "claude", "--json"]));
+  assert.equal(j.items.length, 1);
+  assert.equal(j.items[0].comments.length, before + 1);
+  const c = j.items[0].comments.at(-1);
+  assert.match(c.ts, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(c.actor, "claude");
+  assert.equal(c.text, "已跑通 B1/B2，吞吐 0.0681 task/s");
+
+  const h = await run(["comment", "a", "再记一笔", "--no-color"]);
+  assert.equal(h.code, 0, h.err);
+  assert.match(h.out, /^已评论：\[a\] 写测试/);
+});
+
+test("get --json：拿得到评论列表", async () => {
+  const j = asJson(await run(["get", "a", "--json"]));
+  const comments = j.items[0].comments;
+  assert.ok(comments.length >= 2);
+  assert.ok(comments.some((c) => c.text === "已跑通 B1/B2，吞吐 0.0681 task/s"));
+  assert.ok(comments.every((c) => c.ts && c.actor && c.text));
+});
+
 test("找不到的条目：退出码 1，stderr 有中文说明，--json 时 stdout 仍是错误 JSON", async () => {
   const r = await run(["get", "没有这一条"]);
   assert.equal(r.code, 1);

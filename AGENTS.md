@@ -18,6 +18,7 @@
 todo today --json              # 我现在该做的 + 派给 agent 的 + 今天该打卡还没打的
 todo list --group 在飞         # 按卡片列条目
 todo get tmw3jptu737z          # 单条详情，备注全文
+todo comment tmw3jptu737z "已跑通 B1/B2，吞吐 0.0681 task/s"  # 给条目录评论
 todo mine --where air-1        # 挂在 air-1 的活儿
 todo add "看 PR" --group 工程  # 加条目
 todo done tmw3jptu737z         # 标记做完
@@ -44,6 +45,7 @@ todo done tmw3jptu737z         # 标记做完
   - `doneDates`：已打卡的日期，例如 `["2026-11-09"]`
   - `agent`：`{where, note, since, lastSeen}`；`where` 是机器或 agent 的名字，`since` 是挂上去的时间，`lastSeen` 是上次查看的时间
   - `waitingOn`：在等谁；`reason`：不做了的原因；`note`：备注，可以多行
+  - `comments`：评论列表，从旧到新，每条 `{ts, actor, text}`；`actor` 是写操作署名，`ts` 是评论时间。写完活儿留一句进展，人或下一个 agent 打开网页/CLI 就能看到
   - `order`：同一张卡片内的排序值，小的在前
 - 卡片内的显示顺序：先按优先级（high → medium → low → 无），再按 `order`。CLI 和网页用的是同一个函数。
 

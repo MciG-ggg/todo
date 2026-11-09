@@ -92,3 +92,28 @@ test("places: add, rename (items are updated too), delete", async () => {
   r = await req("DELETE", "/api/places", { name: "home" });
   assert.equal(r.body.places.some((x) => x.name === "home"), false);
 });
+
+test("comments: signed with the caller's actor, logged, 400 for empty or overlong text, 404 for a missing item", async () => {
+  const post = async (id, body, actor = "codex") => {
+    const r = await fetch(`${srv.base}/api/items/${id}/comments`, {
+      method: "POST", headers: { "content-type": "application/json", "x-actor": actor }, body: JSON.stringify(body),
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const r = await post("c", { text: "  已跑通 B1/B2  " });
+  assert.equal(r.status, 200);
+  const c = r.body.items.find((i) => i.id === "c").comments.at(-1);
+  assert.equal(c.text, "已跑通 B1/B2", "trimmed");
+  assert.equal(c.actor, "codex");
+  assert.ok(Date.parse(c.ts));
+  const log = srv.log().at(-1);
+  assert.deepEqual({ actor: log.actor, op: log.op, id: log.id, text: log.text },
+    { actor: "codex", op: "comment", id: "c", text: "已跑通 B1/B2" });
+
+  assert.equal((await post("c", { text: "   " })).status, 400);
+  assert.equal((await post("c", { text: "x".repeat(2001) })).status, 400);
+  assert.equal((await post("nope", { text: "hi" })).status, 404);
+  const anon = await post("c", { text: "hi" }, "nobody");
+  assert.equal(anon.status, 200);
+  assert.equal(anon.body.items.find((i) => i.id === "c").comments.at(-1).actor, "board", "unknown actor counts as the board");
+});

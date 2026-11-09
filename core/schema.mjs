@@ -68,6 +68,7 @@ export function normalize(doc) {
   for (const it of doc.items) {
     perGroup[it.group] = (perGroup[it.group] ?? 0) + 1;
     it.order ??= perGroup[it.group] * 10;
+    it.comments ??= [];
     if (it.agent && !Object.keys(it.agent).length) delete it.agent;
     if (it.doneDates && !it.doneDates.length) delete it.doneDates;
   }
