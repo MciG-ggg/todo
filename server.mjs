@@ -30,8 +30,10 @@ const PUBLIC_HOST = process.env.TODO_PUBLIC_HOST ?? "";
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, ...(PUBLIC_HOST ? [PUBLIC_HOST] : [])]);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`, ...(PUBLIC_HOST ? [`https://${PUBLIC_HOST}`] : [])]);
 const AUTH = createAuth({ title: async () => (await load()).theme?.title || "ToDo" }); // null when no password is set: no login
-// Who made a change: the actor in the log. Programs calling the API name themselves in X-Actor; everything else counts as the board
-const ACTORS = new Set(["pi", "canvas-sync", "assistant", "alma"]);
+// Who made a change: the actor in the log. Programs calling the API name themselves in X-Actor; everything else counts as the board.
+// The list holds the harnesses and tools that run on this machine, so a typo or a new tool does not silently write as one of them:
+// pi, Canvas sync, the assistant, Alma, Codex, Claude, dsh and herdr. Add a name here before a new harness writes with it.
+const ACTORS = new Set(["pi", "canvas-sync", "assistant", "alma", "codex", "claude", "dsh", "herdr"]);
 // Frontend: Preact + htm as plain ES modules, no build step. The fonts are files in web/fonts/ and are served from there too
 const serveWeb = serveDir(join(dirname(fileURLToPath(import.meta.url)), "web"));
 
