@@ -4,6 +4,7 @@
   "description": "A self-hosted to-do board for working alongside AI agents",
   "license": "MIT",
   "type": "module",
+  "bin": { "todo": "./cli/todo.mjs" },
   "engines": { "node": ">=24" },
   "scripts": {
     "start": "node server.mjs",

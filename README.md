@@ -75,6 +75,30 @@ await todo.set({ item: "weekly report", status: "agent", where: "my laptop" });
 await todo.add({ group: "work", title: "Read the review" });
 ```
 
+## Command line
+
+`cli/todo.mjs` is a small front end for agents and terminals. It reads the same board and uses the same ordering rules as the web page.
+
+Put it on your `PATH` with a symlink, or run `npm link` in this directory:
+
+```sh
+ln -s "$PWD/cli/todo.mjs" ~/.local/bin/todo
+# or
+npm link
+```
+
+```sh
+todo today                       # what I should do now, what agents are running, check-ins due today
+todo list --group 在飞           # one card
+todo get tmw3jptu737z            # one item, full note
+todo add "看 PR" --group 工程    # add an item
+todo done tmw3jptu737z --actor claude
+```
+
+`--json` prints one JSON object on stdout, errors too, with exit code 1. See `todo --help` for the commands, filters and fields. The default URL is `http://127.0.0.1:4404`; use `--url` or `TODO_URL` to change it, and `--password-file` or `TODO_PASSWORD_FILE` if the board has a password.
+
+The CLI and the web board read the same data.
+
 ## Canvas
 
 With `CANVAS_HOST` (for example `canvas.instructure.com`) and an access token in `CANVAS_TOKEN`, the server reads your courses' assignments every three hours, and whenever you press the sync button. Assignments that are still open become items with their due dates, in a card you choose in the settings. Submitted ones are marked done. Your own edits are never overwritten, and items you delete are not imported again. The board only reads from Canvas, never writes.
