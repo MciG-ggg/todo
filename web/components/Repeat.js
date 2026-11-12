@@ -5,7 +5,7 @@ import { OPEN, SHORT } from "../lib/model.js";
 import { StatusIcon, AgentFrame } from "./icons.js";
 import { handedOff } from "../lib/motion.js";
 import { ymd, WEEK } from "../lib/due.js";
-import { repeatState, repeatLabel, weekOf, DAY_ORDER, agentActive } from "../lib/repeat.js";
+import { repeatState, repeatLabel, weekOf, DAY_ORDER, agentActive, dayState } from "../lib/repeat.js";
 import { cheer } from "../lib/fx/index.js";
 
 // Check-ins: recurring items as a weekly table; clicking a cell checks in or undoes the check-in
@@ -15,19 +15,23 @@ export function RepeatBlock() {
   const list = doc.items.filter((i) => i.repeat?.days?.length && OPEN.includes(i.status));
   if (!list.length) return null;
   const now = new Date(), week = weekOf(off, now), todayKey = ymd(now);
-  let total = 0, got = 0;
+  let total = 0, got = 0, missWeek = 0;
   const rows = list.map((i) => {
-    const done = new Set(i.doneDates ?? []), st = repeatState(i, now);
+    const st = repeatState(i, now);
     const cells = week.map((d) => {
       const k = ymd(d), cls = `c ${k === todayKey ? "today" : ""}`;
-      if (!i.repeat.days.includes(d.getDay())) return html`<div class=${cls} key=${k}><span class="dot off" title="这天不用做"><${StatusIcon} s="rest" /></span></div>`;
+      const state = dayState(i, d, now);
+      if (state === "rest") return html`<div class=${cls} key=${k}><span class="dot off" title="这天不用做"><${StatusIcon} s="rest" /></span></div>`;
+      // Before the routine started there is nothing to miss: a dash, not a cross
+      if (state === "before") return html`<div class=${cls} key=${k}><span class="dot off" title="开始打卡之前"><${StatusIcon} s="before" /></span></div>`;
       // Cells of a round that has not started yet cannot be clicked (e.g. with the refresh time set to 12:00, today's cell
-      // has not started yet in the morning)
-      const isDone = done.has(k), future = k > st.key, miss = !isDone && k < st.key;
-      total++; if (isDone) got++;
-      const title = `${d.getMonth() + 1}月${d.getDate()}日 周${WEEK[d.getDay()]}：${isDone ? "做完了" : future ? "还没到" : miss ? "没打卡" : "还没打卡"}`;
+      // has not started yet in the morning); a day that has passed without a check-in is a red cross and cannot be checked in
+      // afterwards either
+      const isDone = state === "done", future = state === "future", miss = state === "missed";
+      total++; if (isDone) got++; if (miss) missWeek++;
+      const title = `${d.getMonth() + 1}月${d.getDate()}日 周${WEEK[d.getDay()]}：${isDone ? "做完了" : miss ? "过期没打卡，补不回来了" : future ? "还没到" : "还没打卡"}`;
       return html`<div class=${cls} key=${k}><button class=${`dot ${isDone ? "done" : ""} ${future ? "future" : ""} ${miss ? "miss" : ""}`}
-        disabled=${future} title=${title} onClick=${(e) => { if (!isDone) cheer(doc.theme, e.currentTarget); act.item(i.id).check(k, !isDone); }}>${isDone ? html`<${StatusIcon} s="done" />` : null}</button></div>`;
+        disabled=${future || miss} title=${title} onClick=${(e) => { if (!isDone) cheer(doc.theme, e.currentTarget); act.item(i.id).check(k, !isDone); }}>${isDone ? html`<${StatusIcon} s="done" />` : miss ? html`<${StatusIcon} s="miss" />` : null}</button></div>`;
     });
     return [
       html`<div class="nm" key=${`${i.id}:n`}><div class="t"><${Md} text=${i.title} /></div><div class="r">${st.label}</div>${st.streak ? html`<div class="st-inline">连续 ${st.streak} ${st.unit}</div>` : null}</div>`,
@@ -41,7 +45,7 @@ export function RepeatBlock() {
       <button class="tool" title="上一周" onClick=${() => setOff(off - 1)}>‹</button>
       <button class="tool" onClick=${() => setOff(0)}>本周</button>
       <button class="tool" title="下一周" onClick=${() => setOff(off + 1)}>›</button>
-      <span class="sum">${off === 0 ? "这周" : "那周"}打了 ${got}/${total}</span>
+      <span class="sum">${off === 0 ? "这周" : "那周"}打了 ${got}/${total}${missWeek ? ` · 逾期 ${missWeek}` : ""}</span>
     </div>
     <div class="hab">
       <div class="hd blank"></div>

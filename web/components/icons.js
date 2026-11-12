@@ -14,6 +14,8 @@ const SHAPES = {
   done: html`<path d="M3.6 8.4l2.8 2.8 6-6.2" />`,
   dropped: html`<path d="M4.8 4.8l6.4 6.4M11.2 4.8l-6.4 6.4" />`,
   rest: html`<circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none" />`,
+  miss: html`<path d="M4.6 4.6l6.8 6.8M11.4 4.6l-6.8 6.8" />`,
+  before: html`<path d="M4.8 8h6.4" />`,
 };
 export const StatusIcon = ({ s }) => html`<svg class="si" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${SHAPES[s] ?? SHAPES.todo}</svg>`;
 // The dashed frame of a pill whose item is with an agent: an SVG rounded rectangle over the pill's border, so its dashes can

@@ -1,7 +1,7 @@
 // The two plain-text views: the Markdown copy (node data.mjs markdown prints it; handy for reading in a Markdown app such as
 // Obsidian) and the briefing for agents (status in client.mjs)
 import { LABEL, ICON, OPEN, sections, groupsOf, itemsOf } from "../web/lib/model.js";
-import { repeatLabel, repeatState, agentActive } from "../web/lib/repeat.js";
+import { repeatLabel, repeatState, agentActive, missedDays } from "../web/lib/repeat.js";
 import { placesByRecency } from "../web/lib/places.js";
 import { ago as rel } from "../web/lib/time.js";
 
@@ -89,7 +89,14 @@ export function summary(doc, { includeTodo = true } = {}) {
     for (const i of reps) {
       const st = repeatState(i);
       const today = !st.scheduled ? "今天不用做" : st.done ? "今天做完了" : "今天还没做";
-      lines.push(`- [${i.id}] ${i.title}｜${st.label}｜${today}${st.streak ? `｜连续 ${st.streak} ${st.unit}` : ""}`);
+      const missed = missedDays(i);
+      lines.push(`- [${i.id}] ${i.title}｜${st.label}｜${today}${st.streak ? `｜连续 ${st.streak} ${st.unit}` : ""}${missed.length ? `｜近 30 天逾期 ${missed.length} 次（${missed.slice(0, 5).join("、")}）` : ""}`);
+    }
+    // The days that have passed without a check-in: they can no longer be checked in, so they are a debt to report
+    const debt = reps.map((i) => ({ i, missed: missedDays(i) })).filter((x) => x.missed.length);
+    if (debt.length) {
+      const n = debt.reduce((a, x) => a + x.missed.length, 0);
+      lines.push("", `✕ 近 30 天逾期没打卡（${n} 次，过期了补不回来）：${debt.map((x) => `${x.i.title} ${x.missed.slice(0, 3).join("、")}`).join("；")}`);
     }
   }
   const todo = by("todo");

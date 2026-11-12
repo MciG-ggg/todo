@@ -5,7 +5,8 @@
 //
 // Recurring items: item.repeat = { days: [1,2,3,4,5], time: "12:00" }, where days are JS weekdays (0 = Sunday) and time is when
 // the day rolls over; item.doneDates = ["2026-10-20", ...] lists the days checked in. Whether an item is due today and whether it
-// is done is worked out in web/lib/repeat.js (the same code the browser uses).
+// is done is worked out in web/lib/repeat.js (the same code the browser uses). A day that has passed without a check-in is
+// final: checking in on it afterwards is refused, so a miss cannot be made to disappear.
 // Recurring items are never "done": setting done only records a check-in for today.
 import { invalid } from "./errors.mjs";
 import { currentActor } from "./actor.mjs";
@@ -13,7 +14,7 @@ import { nowIso, newId, nextOrder, moveIn, getItem, findGroup } from "./doc.mjs"
 import { touchPlace } from "./places.mjs";
 import { ORDER, OPEN, itemsOf } from "../web/lib/model.js";
 import { WEEK, ymd } from "../web/lib/due.js";
-import { repeatDay, repeatState } from "../web/lib/repeat.js";
+import { repeatDay, repeatState, isExpired } from "../web/lib/repeat.js";
 
 // Due date, reason, waiting on: setting one to empty deletes the field, so no empty strings are left in the data
 export const CLEARABLE = ["due", "reason", "waitingOn"];
@@ -57,11 +58,13 @@ export function normalizeRepeat(r) {
   return { days, time: time ? time.padStart(5, "0") : "" };
 }
 
-/** Checks in on a day, or takes the check-in back. Returns true if anything actually changed */
+/** Checks in on a day, or takes the check-in back. Returns true if anything actually changed. A day that has passed without a
+ *  check-in is final: checking in on it afterwards is refused, so a missed day cannot be made to disappear */
 export function checkDate(item, date, done = true) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw invalid(`日期要写成 2026-10-20：${date}`);
   const set = new Set(item.doneDates ?? []);
   const had = set.has(date);
+  if (done && !had && isExpired(item, date)) throw invalid(`过期了，不能补打卡：${date}`);
   if (done) set.add(date); else set.delete(date);
   item.doneDates = [...set].sort().slice(-400);
   item.updatedAt = nowIso();

@@ -22,5 +22,5 @@ export * from "./core/report.mjs";
 export * from "./core/store.mjs";
 export { LABEL, SHORT, ICON, ORDER, OPEN, sections as sectionsOf, groupsOf, itemsOf, sortedItems } from "./web/lib/model.js";
 export { ymd } from "./web/lib/due.js";
-export { repeatLabel, repeatDay, repeatState, agentActive } from "./web/lib/repeat.js";
+export { repeatLabel, repeatDay, repeatState, agentActive, dayState, isExpired, missedDays, startedOn } from "./web/lib/repeat.js";
 export { placesByRecency } from "./web/lib/places.js";

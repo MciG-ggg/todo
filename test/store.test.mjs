@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { openStore } from "../core/store.mjs";
 import { normalize, emptyDoc } from "../core/schema.mjs";
 import { checkDate } from "../core/items.mjs";
+import { ymd } from "../web/lib/due.js";
 import { toMarkdown } from "../core/report.mjs";
 import { sampleDoc } from "../demo/sample.js";
 
@@ -131,7 +132,7 @@ test("a change writes only the rows it changed; state kept next to the board (ge
   const change = (fn) => s.mutate((d) => (fn(d), { op: "test" }));
   change((d) => { d.items.find((i) => i.id === "a").note = "changed"; });
   assert.deepEqual(writes(), ["UPDATE items"]);
-  change((d) => checkDate(d.items.find((i) => i.id === "e"), "2026-10-21"));
+  change((d) => checkDate(d.items.find((i) => i.id === "e"), ymd(new Date()))); // today: a day that has passed is refused
   assert.deepEqual(writes(), ["INSERT check_ins", "UPDATE items"]);
   change((d) => { d.items = d.items.filter((i) => i.id !== "d"); });
   assert.deepEqual(writes(), ["DELETE check_ins", "DELETE check_ins", "DELETE check_ins", "DELETE items"]);

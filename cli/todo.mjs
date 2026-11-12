@@ -21,7 +21,7 @@ const HELP = `todo — 看板的命令行前端
 用法：todo <命令> [选项]
 
 命令：
-  today                          我现在该做的：todo/doing、派给 agent 的、今天该打卡还没打的
+  today                          我现在该做的：todo/doing、派给 agent 的、今天该打卡还没打的、逾期没打卡的
   mine --where <地方>            挂在这个地方的活儿（按 agent.where 精确匹配）
   stale                          超过 settings.staleHours 没看过的 agent 活儿
   list                           按卡片列条目（默认只看未完成）
@@ -32,7 +32,7 @@ const HELP = `todo — 看板的命令行前端
   add <标题> --group <卡片>      加条目
   set <id>                       改条目
   done <id>                      标记做完
-  check <id> [--date YYYY-MM-DD] 打卡
+  check <id> [--date YYYY-MM-DD] 打卡（过了那天就不能再补）
   comment <id> "文本"            给条目录评论
   move <id> up|down              在卡片内排序
   rm <id>                        删除
@@ -58,7 +58,7 @@ set 的选项：--status --title --note --due --priority --group --seen
 --json 的字段：
   顶层：ok command generatedAt rev server items sections warnings
   item：id title status statusLabel group groupTitle section sectionTitle priority due dueRel
-        note noteBrief repeatLabel scheduled doneToday streak streakUnit where agentActive stale order updatedAt
+        note noteBrief repeatLabel scheduled doneToday streak streakUnit missed where agentActive stale order updatedAt
         waitingOn reason agent repeat comments
   失败：{ok:false, error}，退出码 1
 
@@ -139,6 +139,7 @@ function viewOf(doc, it) {
     doneToday: rs?.done ?? false,
     streak: rs?.streak ?? 0,
     streakUnit: rs?.unit ?? "",
+    missed: L.missedDays(it),
     where: (it.agent?.where ?? "").trim(),
     agentActive: L.agentActive(it),
     stale: it.status === "agent" && hoursSince(it.agent?.lastSeen) > staleHoursOf(doc),
@@ -226,6 +227,10 @@ function printDetail(v) {
     const today = !v.scheduled ? "今天不用做" : v.doneToday ? "今天做完了" : "今天还没做";
     out(`重复：${v.repeatLabel}（${today}${v.streak ? `；连续 ${v.streak} ${v.streakUnit}` : ""}）`);
   }
+  if (v.missed.length) {
+    const days = v.missed.slice(0, 5).join("、");
+    out(`近 30 天逾期：${v.missed.length} 次（${days}${v.missed.length > 5 ? "…" : ""}），过期了补不回来`);
+  }
   if (v.where) {
     const since = v.agent?.since ? `，挂了 ${dur(v.agent.since)}` : "";
     const seen = v.agent?.lastSeen ? `，上次看 ${ago(v.agent.lastSeen)}` : "";
@@ -250,6 +255,11 @@ function agentSuffix(v) {
 
 function checkSuffix(v) {
   return dim(`  ${v.repeatLabel} · 今天还没做${v.streak ? ` · 连续 ${v.streak} ${v.streakUnit}` : ""}`);
+}
+
+function missedSuffix(v) {
+  const days = v.missed.slice(0, 5).join("、");
+  return dim(`  ${v.repeatLabel} · 近 30 天逾期 ${v.missed.length} 次（${days}${v.missed.length > 5 ? "…" : ""}）· 补不回来了`);
 }
 
 function dueFilter(spec) {
@@ -292,7 +302,8 @@ const COMMANDS = {
       const doing = views.filter((v) => v.status === "todo" || v.status === "doing");
       const agents = views.filter((v) => v.status === "agent" && v.agentActive);
       const checks = views.filter((v) => v.scheduled && !v.doneToday && L.OPEN.includes(v.status));
-      const shown = new Set([...doing, ...agents, ...checks].map((v) => v.id));
+      const missed = views.filter((v) => v.missed.length && L.OPEN.includes(v.status));
+      const shown = new Set([...doing, ...agents, ...checks, ...missed].map((v) => v.id));
       const items = views.filter((v) => shown.has(v.id));
       return {
         doc, items,
@@ -300,6 +311,7 @@ const COMMANDS = {
           printBlock("我现在该做的", doing);
           printBlock("派给 agent 的", agents, agentSuffix);
           printBlock("该打卡还没打", checks, checkSuffix);
+          printBlock("逾期没打卡", missed, missedSuffix);
         },
       };
     },

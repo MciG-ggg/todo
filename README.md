@@ -13,7 +13,7 @@ The interface is in Chinese.
 ## Features
 
 - Sections, cards and items that you arrange on the page; inline Markdown in titles and notes
-- Recurring items with daily check-ins, streaks, and an optional time at which their day rolls over
+- Recurring items with daily check-ins, streaks, and an optional time at which their day rolls over; a day that has passed without a check-in is a red cross and cannot be checked in afterwards
 - Due dates, including AoE, and a month calendar
 - Done items stay in their card for a few days, then fold away; a chart of what got done (two weeks of bars, or a heatmap)
 - Effects when something is done or checked in, and animations in the header; all optional, and off when the system asks for reduced motion
@@ -88,7 +88,7 @@ npm link
 ```
 
 ```sh
-todo today                       # what I should do now, what agents are running, check-ins due today
+todo today                       # what I should do now, what agents are running, check-ins due today, check-ins that were missed
 todo list --group 在飞           # one card
 todo get tmw3jptu737z            # one item, full note
 todo add "看 PR" --group 工程    # add an item

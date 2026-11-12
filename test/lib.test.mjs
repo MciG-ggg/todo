@@ -44,6 +44,38 @@ test("recurring item: with 12:00 set it refreshes at noon; before that it still 
 });
 const pick = ({ key, scheduled, done }) => ({ key, scheduled, done });
 
+test("a day that has passed without a check-in is a miss, and it stays a miss", () => {
+  const it = { repeat: daily(), doneDates: ["2026-10-21"], createdAt: "2026-10-01T00:00:00.000Z" };
+  const now = at("2026-10-23T11:00");
+  assert.equal(L.dayState(it, new Date(2026, 9, 21), now), "done");
+  assert.equal(L.dayState(it, new Date(2026, 9, 22), now), "missed");
+  assert.equal(L.dayState(it, new Date(2026, 9, 23), now), "today");
+  assert.equal(L.dayState(it, new Date(2026, 9, 24), now), "future");
+  assert.deepEqual(L.missedDays(it, now), ["2026-10-22"]);
+  assert.equal(L.isExpired(it, "2026-10-22", now), true);
+  assert.equal(L.isExpired(it, "2026-10-21", now), false, "already checked in");
+});
+
+test("days before the routine started are not misses", () => {
+  const it = { repeat: daily(), doneDates: ["2026-10-21"], createdAt: "2026-10-01T00:00:00.000Z" };
+  const now = at("2026-10-23T11:00");
+  assert.equal(L.startedOn(it), "2026-10-21", "the routine counts from the first check-in");
+  assert.equal(L.dayState(it, new Date(2026, 9, 15), now), "before");
+  assert.deepEqual(L.missedDays(it, now), ["2026-10-22"]);
+  const fresh = { repeat: daily(), doneDates: [], createdAt: "2026-10-23T08:00:00.000Z" };
+  assert.equal(L.startedOn(fresh), "2026-10-23");
+  assert.deepEqual(L.missedDays(fresh, now), []);
+});
+
+test("checking in on a day that has passed is refused; a check-in can be taken back", () => {
+  const item = { repeat: daily(), doneDates: [] };
+  assert.throws(() => L.checkDate(item, "2026-10-01"), /过期了/);
+  assert.deepEqual(item.doneDates, [], "nothing was written");
+  assert.equal(L.checkDate(item, L.ymd(new Date())), true, "today is fine");
+  const done = { repeat: daily(), doneDates: ["2026-10-01"] };
+  assert.equal(L.checkDate(done, "2026-10-01", false), true, "taking a check-in back is allowed");
+});
+
 test("the streak skips days that are not scheduled", () => {
   const it = { repeat: weekdays(), doneDates: ["2026-10-16", "2026-10-19", "2026-10-20"] }; // Friday, Monday, Tuesday
   assert.equal(L.repeatState(it, at("2026-10-20T20:00")).streak, 3);

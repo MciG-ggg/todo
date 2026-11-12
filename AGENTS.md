@@ -15,7 +15,7 @@
 ## CLI 速查
 
 ```sh
-todo today --json              # 我现在该做的 + 派给 agent 的 + 今天该打卡还没打的
+todo today --json              # 我现在该做的 + 派给 agent 的 + 今天该打卡还没打的 + 逾期没打卡的
 todo list --group 在飞         # 按卡片列条目
 todo get tmw3jptu737z          # 单条详情，备注全文
 todo comment tmw3jptu737z "已跑通 B1/B2，吞吐 0.0681 task/s"  # 给条目录评论
@@ -42,6 +42,8 @@ todo done tmw3jptu737z         # 标记做完
   - `group`：所属卡片的 id
   - `due`：截止日期，通常 `YYYY-MM-DD`，也可以带时间或写成 `10-21`
   - `repeat`：打卡规则 `{days: [1,2,3,4,5], time: "09:00"}`；`days` 用 JS 星期（0 = 周日，1 = 周一）
+  - **过期没打卡**：该打卡的日子过了还没打卡，网页上是个红叉，而且**不能再补**（服务端直接拒，`todo check --date` 会报
+    「过期了，不能补打卡」）。routine 从第一次打卡或建条目那天开始算，更早的日子不算欠账
   - `doneDates`：已打卡的日期，例如 `["2026-11-09"]`
   - `agent`：`{where, note, since, lastSeen}`；`where` 是机器或 agent 的名字，`since` 是挂上去的时间，`lastSeen` 是上次查看的时间
   - `waitingOn`：在等谁；`reason`：不做了的原因；`note`：备注，可以多行

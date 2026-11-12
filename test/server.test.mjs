@@ -77,6 +77,19 @@ test("making a done item recurring: it is back to todo, and the day it was done 
   assert.equal("doneAt" in b, false);
 });
 
+test("a check-in on a day that has passed is refused; today's check-in goes through", async () => {
+  const { body } = await req("POST", "/api/items", { group: "一号", title: "打卡项", repeat: "daily" });
+  const id = body.items.find((i) => i.title === "打卡项").id;
+  const y = new Date(Date.now() - 86400000);
+  const yesterday = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`;
+  const late = await req("POST", `/api/items/${id}/check`, { date: yesterday, done: true });
+  assert.equal(late.status, 400);
+  assert.match(late.body.error, /过期了/);
+  const ok = await req("POST", `/api/items/${id}/check`, { done: true });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.items.find((i) => i.id === id).doneDates.length, 1);
+});
+
 test("due date with only month and day: saved with the year filled in", async () => {
   const { body } = await req("PATCH", "/api/items/c", { due: "12-31 18:00" });
   assert.match(body.items.find((i) => i.id === "c").due, /^\d{4}-12-31 18:00$/);
