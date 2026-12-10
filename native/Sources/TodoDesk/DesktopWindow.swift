@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 
 /// The board in a normal window, laid out like the web page: the section title on the left, its cards on the right.
@@ -7,14 +6,21 @@ import SwiftUI
 final class DesktopWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private weak var state: AppState?
-    private var cancellable: AnyCancellable?
     private let frameKey = "TodoDesk.windowFrame"
+    private var boardToken: ObserverToken?
 
     func configure(state: AppState) {
         self.state = state
-        cancellable = state.$board
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.refresh() }
+        // A callback list, not a Combine subscription: a subscription holds the publisher, which
+        // holds AppState, and the delayed callback then touches a freed object (see the crash in
+        // ~/Library/Logs/DiagnosticReports). A plain list of observers has no such cycle.
+        boardToken = state.addBoardObserver { [weak self] in
+            self?.refresh()
+        }
+    }
+
+    deinit {
+        boardToken?.cancel()
     }
 
     func show(page: DesktopPage = .board) {
@@ -25,7 +31,6 @@ final class DesktopWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
-
 
     func toggle() {
         if let window, window.isVisible {
@@ -50,7 +55,7 @@ final class DesktopWindowController: NSObject, NSWindowDelegate {
         window.title = "ToDo"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.minSize = NSSize(width: 620, height: 420)
+        window.minSize = NSSize(width: 760, height: 460)
         window.tabbingMode = .disallowed
         window.delegate = self
         let content = NSView(frame: NSRect(origin: .zero, size: window.frame.size))

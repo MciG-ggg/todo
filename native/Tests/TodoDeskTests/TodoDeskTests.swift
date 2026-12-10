@@ -211,3 +211,29 @@ private extension Date {
         return formatter.string(from: self)
     }
 }
+
+/// The crash in ~/Library/Logs/DiagnosticReports came from a Combine subscription that held the
+/// publisher, which held AppState: the delayed callback then read a freed object. The observer
+/// list has to break that cycle, and a controller that goes away has to leave nothing behind.
+@MainActor
+final class ObserverTests: XCTestCase {
+    func testObserversRunWhenTheBoardChanges() {
+        let state = AppState()
+        var count = 0
+        let token = state.addBoardObserver { count += 1 }
+        state.notifyBoardObserversForTest()
+        XCTAssertEqual(count, 1)
+        token.cancel()
+        state.notifyBoardObserversForTest()
+        XCTAssertEqual(count, 1, "a cancelled observer must not run again")
+    }
+
+    func testCancelledObserverIsRemovedFromTheList() {
+        let state = AppState()
+        XCTAssertEqual(state.boardObserverCountForTest, 0)
+        let token = state.addBoardObserver {}
+        XCTAssertEqual(state.boardObserverCountForTest, 1)
+        token.cancel()
+        XCTAssertEqual(state.boardObserverCountForTest, 0)
+    }
+}

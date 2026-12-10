@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import SwiftUI
 
 @MainActor
@@ -7,8 +6,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
     private let state: AppState
-    private var cancellable: AnyCancellable?
     private var lastClosedAt: Date?
+    private var boardToken: ObserverToken?
+    private var settingsToken: ObserverToken?
 
     init(state: AppState) {
         self.state = state
@@ -34,11 +34,14 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.animates = true
         popover.delegate = self
 
-        cancellable = state.$board
-            .combineLatest(state.$countMode)
-            .combineLatest(state.$showDesktopPanel)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateStatusItem() }
+        // Observers, not a Combine subscription: a subscription holds the publisher, which holds
+        // AppState, and the delayed callback then touches a freed object.
+        boardToken = state.addBoardObserver { [weak self] in
+            self?.updateStatusItem()
+        }
+        settingsToken = state.addSettingsObserver { [weak self] in
+            self?.updateStatusItem()
+        }
         updateStatusItem()
     }
 
@@ -90,6 +93,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         quitItem.target = self
         menu.addItem(quitItem)
         return menu
+    }
+
+    deinit {
+        boardToken?.cancel()
+        settingsToken?.cancel()
     }
 
     @objc private func setCountMode(_ sender: NSMenuItem) {

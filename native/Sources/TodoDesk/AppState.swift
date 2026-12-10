@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import Foundation
 import ServiceManagement
 
@@ -44,13 +43,17 @@ final class AppState: ObservableObject {
     @Published var page: DesktopPage = .board
     @Published private(set) var statusMenuItem: BoardItem?
     @Published var countMode: CountMode {
-        didSet { UserDefaults.standard.set(countMode.rawValue, forKey: Self.countModeKey) }
+        didSet {
+            UserDefaults.standard.set(countMode.rawValue, forKey: Self.countModeKey)
+            notifySettingsObservers()
+        }
     }
     @Published var expanded: Set<String> = []
     @Published var showDesktopPanel: Bool {
         didSet {
             UserDefaults.standard.set(showDesktopPanel, forKey: Self.panelKey)
             panelController.setVisible(showDesktopPanel)
+            notifySettingsObservers()
         }
     }
     @Published var launchAtLogin: Bool = false
@@ -61,6 +64,13 @@ final class AppState: ObservableObject {
 
     private static let panelKey = "TodoDesk.showDesktopPanel"
     private static let countModeKey = "TodoDesk.countMode"
+    /// Told when the board changes. A plain list instead of a Combine subscription: a subscription
+    /// holds the publisher, the publisher holds AppState, and the delayed callback then reads a
+    /// freed object.
+    private var boardObservers: [(id: Int, run: () -> Void)] = []
+    /// Told when a setting that shows in the menu bar changes.
+    private var settingsObservers: [(id: Int, run: () -> Void)] = []
+    private var nextObserverID = 0
     private var timer: Timer?
     private var refreshTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
@@ -101,6 +111,48 @@ final class AppState: ObservableObject {
         return board.items
             .filter { BoardLogic.agentActive($0) }
             .sorted { ($0.agent?.lastSeen ?? "") < ($1.agent?.lastSeen ?? "") }
+    }
+
+    /// Test hooks.
+    func notifyBoardObserversForTest() {
+        notifyBoardObservers()
+    }
+
+    var boardObserverCountForTest: Int {
+        boardObservers.count
+    }
+
+    private func notifyBoardObservers() {
+        for observer in boardObservers {
+            observer.run()
+        }
+    }
+
+    /// Registers a callback that runs whenever the board changes. The observer gets a token to
+    /// remove itself with, so a controller that goes away does not stay in the list.
+    func addBoardObserver(_ observer: @escaping () -> Void) -> ObserverToken {
+        nextObserverID += 1
+        let id = nextObserverID
+        boardObservers.append((id: id, run: observer))
+        return ObserverToken { [weak self] in
+            self?.boardObservers.removeAll { $0.id == id }
+        }
+    }
+
+    /// Registers a callback that runs whenever a menu bar setting changes.
+    func addSettingsObserver(_ observer: @escaping () -> Void) -> ObserverToken {
+        nextObserverID += 1
+        let id = nextObserverID
+        settingsObservers.append((id: id, run: observer))
+        return ObserverToken { [weak self] in
+            self?.settingsObservers.removeAll { $0.id == id }
+        }
+    }
+
+    private func notifySettingsObservers() {
+        for observer in settingsObservers {
+            observer.run()
+        }
     }
 
     /// Opens the status menu for an item, in the layer over the board.
@@ -210,6 +262,7 @@ final class AppState: ObservableObject {
                 self.lastUpdated = Date()
                 let stillThere = Set(board.items.map(\.id))
                 self.expanded = self.expanded.intersection(stillThere)
+                self.notifyBoardObservers()
             } catch {
                 guard generation == self.boardGeneration else { return }
                 self.errorText = error.localizedDescription
@@ -238,6 +291,7 @@ final class AppState: ObservableObject {
                 self.expanded.remove(item.id)
                 self.actionNotice = item.repeatRule == nil ? "已完成：\(item.title)" : "已打卡：\(item.title)"
                 self.clearNoticeLater()
+                self.notifyBoardObservers()
             } catch {
                 self.errorText = error.localizedDescription
             }
@@ -281,6 +335,7 @@ final class AppState: ObservableObject {
                 self.board = board
                 self.lastUpdated = Date()
                 self.errorText = nil
+                self.notifyBoardObservers()
             } catch {
                 self.errorText = error.localizedDescription
             }
@@ -301,6 +356,7 @@ final class AppState: ObservableObject {
                 self.board = board
                 self.lastUpdated = Date()
                 self.errorText = nil
+                self.notifyBoardObservers()
             } catch {
                 self.errorText = error.localizedDescription
             }
@@ -346,5 +402,18 @@ final class AppState: ObservableObject {
 
     func quit() {
         NSApp.terminate(nil)
+    }
+}
+
+/// A handle for an observer, so whoever registered it can take it out again.
+struct ObserverToken {
+    private let onCancel: () -> Void
+
+    init(cancel: @escaping () -> Void) {
+        self.onCancel = cancel
+    }
+
+    func cancel() {
+        onCancel()
     }
 }
