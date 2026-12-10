@@ -197,6 +197,20 @@ final class TodoDeskTests: XCTestCase {
         XCTAssertFalse(StatusMenuRules.asksBeforeChanging(to: "done"))
     }
 
+    /// A closed NSWindow releases itself by default. The window controller keeps a strong
+    /// reference to it, so it must not: otherwise the next menu bar click reads freed memory
+    /// and crashes in objc_retain.
+    @MainActor
+    func testTheWindowIsNotReleasedWhenClosed() {
+        let controller = DesktopWindowController()
+        let state = AppState()
+        controller.configure(state: state)
+        controller.show(page: .board)
+        let window = controller.windowForTest
+        XCTAssertNotNil(window)
+        XCTAssertFalse(window?.isReleasedWhenClosed ?? true)
+    }
+
     func testCountModeDecidesWhatTheMenuBarShows() {
         XCTAssertEqual(CountMode.allCases.map(\.rawValue), ["today", "all"])
         XCTAssertEqual(CountMode.today.title, "今天")

@@ -42,9 +42,17 @@ final class DesktopWindowController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { window?.isVisible ?? false }
 
+    /// The window, for the tests.
+    var windowForTest: NSWindow? { window }
+
+
     private func ensureWindow() -> NSWindow {
-        if let window { return window }
-        guard let state else { return NSWindow() }
+        if let window {
+            return window
+        }
+        guard let state else {
+            return NSWindow()
+        }
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1040, height: 760),
@@ -52,6 +60,10 @@ final class DesktopWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        // NSWindow releases itself when closed by default. This controller keeps a strong
+        // reference to the window, so a closed window would leave it pointing at freed memory
+        // and the next click on the menu bar icon would crash in objc_retain.
+        window.isReleasedWhenClosed = false
         window.title = "ToDo"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden

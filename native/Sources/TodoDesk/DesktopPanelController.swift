@@ -155,6 +155,7 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
         // Without canJoinAllSpaces the panel belongs to the space it was made in, so it stays on the
         // desktop and does not follow into a full screen app.
         panel.collectionBehavior = [.stationary, .ignoresCycle]
+        panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
