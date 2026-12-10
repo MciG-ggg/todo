@@ -53,6 +53,13 @@ struct MenuView: View {
         }
         .frame(width: 372, height: 560)
         .background(Color.clear)
+        .overlay {
+            if let menuItem = state.statusMenuItem {
+                StatusMenuLayer(item: menuItem, state: state) {
+                    state.closeStatusMenu()
+                }
+            }
+        }
     }
 }
 
@@ -136,6 +143,13 @@ struct DesktopPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
+        .overlay {
+            if let menuItem = state.statusMenuItem {
+                StatusMenuLayer(item: menuItem, state: state) {
+                    state.closeStatusMenu()
+                }
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -243,6 +257,7 @@ struct BoardList: View {
             .padding(.horizontal, compact ? 10 : 14)
             .padding(.vertical, compact ? 9 : 12)
         }
+        .coordinateSpace(name: "board")
     }
 
     private func sectionView(_ section: DisplaySection) -> some View {
@@ -449,27 +464,25 @@ struct CompleteButton: View {
     }
 
     var body: some View {
-        Button {
-            state.complete(item)
-        } label: {
-            ZStack {
-                if busy {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.72)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: compact ? 12 : 13))
-                        .foregroundStyle(color)
-                }
+        ZStack {
+            if busy {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.72)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: compact ? 12 : 13))
+                    .foregroundStyle(color)
             }
-            .frame(width: 17, height: 18)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(busy || !canComplete)
+        .frame(width: 17, height: 18)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !busy else { return }
+            state.openStatusMenu(for: item)
+        }
         .onHover { hovering = $0 }
-        .help(help)
+        .help("改状态")
         .accessibilityLabel(help)
     }
 
@@ -531,6 +544,8 @@ struct MenuFooter: View {
     var body: some View {
         HStack(spacing: 6) {
             FooterButton(title: "看板", symbol: "safari") { state.openBoard() }
+            FooterButton(title: "窗口", symbol: "macwindow") { state.windowController.show(page: .board) }
+            FooterButton(title: "设置", symbol: "gearshape") { state.windowController.show(page: .settings) }
             FooterButton(
                 title: state.showDesktopPanel ? "收贴片" : "贴片",
                 symbol: "rectangle.on.rectangle"
@@ -547,6 +562,10 @@ struct MenuFooter: View {
                 Toggle("贴片悬浮在应用上层", isOn: Binding(
                     get: { state.panelLevel == .floating },
                     set: { state.setPanelLevel($0 ? .floating : .desktop) }
+                ))
+                Toggle("菜单栏数字算今天", isOn: Binding(
+                    get: { state.countMode == .today },
+                    set: { state.setCountMode($0 ? .today : .all) }
                 ))
                 Divider()
                 Button("打开看板") { state.openBoard() }

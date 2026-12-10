@@ -101,7 +101,7 @@ The CLI and the web board read the same data.
 
 ## macOS client
 
-`native/` contains TodoDesk, a macOS client: a menu bar icon with the open count, a popover with today/all views, and a live desktop panel that sits on the desktop and refreshes every 30 seconds. The circle at the start of each row completes an item (or checks in a recurring one) through the same API; other edits still go through the web board or the CLI.
+`native/` contains TodoDesk, the macOS client. The window is the main way in: a board page laid out like the web page (overview, agent block, sections with cards) and a settings page. Clicking the status pill opens the same status menu the web page has, so an item can be moved to any state, including back from done. The menu bar icon and the desktop panel are shortcuts to the same board.
 
 ```sh
 cd native

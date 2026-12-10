@@ -23,6 +23,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             button.font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
             button.target = self
             button.action = #selector(togglePopover(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
         let hosting = NSHostingController(rootView: MenuView(state: state))
@@ -34,6 +35,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.delegate = self
 
         cancellable = state.$board
+            .combineLatest(state.$countMode)
+            .combineLatest(state.$showDesktopPanel)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateStatusItem() }
         updateStatusItem()
@@ -41,26 +44,97 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     private func updateStatusItem() {
         guard let button = statusItem.button else { return }
-        let count = state.openCount
+        let count = state.statusCount
         button.title = count > 0 ? " \(count)" : ""
-        button.toolTip = "\(state.openCount) 项未完成 · 今天 \(state.todayCount)"
+        let scope = state.countMode == .today ? "今天" : "全部"
+        button.toolTip = "\(scope) \(count) 项 · 未完成 \(state.openCount) · 点一下打开看板，右键更多"
     }
 
-    @objc private func togglePopover(_ sender: Any?) {
-        if popover.isShown {
-            popover.performClose(sender)
-            return
+    /// The right-click menu: what the number counts, the board window, the desktop panel, and quitting.
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        let scope = NSMenuItem(title: "数字口径", action: nil, keyEquivalent: "")
+        scope.submenu = NSMenu()
+        for mode in CountMode.allCases {
+            let item = NSMenuItem(title: mode.title, action: #selector(setCountMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = state.countMode == mode ? .on : .off
+            scope.submenu?.addItem(item)
         }
-        if let lastClosedAt, Date().timeIntervalSince(lastClosedAt) < 0.25 {
-            return
-        }
+        menu.addItem(scope)
+        menu.addItem(.separator())
+
+        let windowItem = NSMenuItem(title: "打开看板窗口", action: #selector(openWindow), keyEquivalent: "")
+        windowItem.target = self
+        menu.addItem(windowItem)
+
+        let listItem = NSMenuItem(title: "快速列表", action: #selector(showList), keyEquivalent: "")
+        listItem.target = self
+        menu.addItem(listItem)
+
+        let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        let panelItem = NSMenuItem(
+            title: state.showDesktopPanel ? "收桌面贴片" : "显示桌面贴片",
+            action: #selector(togglePanel),
+            keyEquivalent: ""
+        )
+        panelItem.target = self
+        menu.addItem(panelItem)
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "退出 TodoDesk", action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+        return menu
+    }
+
+    @objc private func setCountMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = CountMode(rawValue: raw) else { return }
+        state.setCountMode(mode)
+    }
+
+    @objc private func openWindow() {
+        state.windowController.show(page: .board)
+    }
+
+    @objc private func showList() {
         showPopover()
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        lastClosedAt = Date()
+    @objc private func openSettings() {
+        state.windowController.show(page: .settings)
     }
 
+    @objc private func togglePanel() {
+        state.showDesktopPanel.toggle()
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    @objc private func togglePopover(_ sender: Any?) {
+        // A right click opens the menu; a left click opens the window.
+        if let event = NSApp.currentEvent, event.type == .rightMouseUp {
+            if let button = statusItem.button {
+                statusItem.menu = buildMenu()
+                button.performClick(nil)
+                statusItem.menu = nil
+            }
+            return
+        }
+        // Clicking the icon brings up the app: the window is the main way in.
+        if let lastClosedAt, Date().timeIntervalSince(lastClosedAt) < 0.25 {
+            return
+        }
+        state.windowController.show(page: .board)
+    }
+
+    /// The small list that hangs off the icon, for a quick look without opening the window.
     func showPopover() {
         state.refresh()
         guard let button = statusItem.button else { return }
@@ -68,4 +142,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
     }
+
+    func popoverDidClose(_ notification: Notification) {
+        lastClosedAt = Date()
+    }
+
+
 }

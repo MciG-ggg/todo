@@ -38,6 +38,40 @@ enum TodoAPI {
         return try await perform(method: "PATCH", path: "api/items/\(item.id)", body: ["status": "done"])
     }
 
+    static func setStatus(_ item: BoardItem, _ status: String) async throws -> Board {
+        if item.repeatRule != nil, status == "done" {
+            return try await perform(method: "POST", path: "api/items/\(item.id)/check", body: ["done": true])
+        }
+        return try await perform(method: "PATCH", path: "api/items/\(item.id)", body: ["status": status])
+    }
+
+    /// Changes the status and the field that goes with it: where the agent runs, who it waits on, why it was dropped.
+    static func setStatus(
+        _ item: BoardItem,
+        _ status: String,
+        agentWhere: String? = nil,
+        agentNote: String? = nil,
+        waitingOn: String? = nil,
+        reason: String? = nil
+    ) async throws -> Board {
+        var body: [String: Any] = ["status": status]
+        if status == "agent" {
+            body["agent"] = ["where": agentWhere ?? "", "note": agentNote ?? ""]
+        }
+        if status == "waiting" { body["waitingOn"] = waitingOn ?? "" }
+        if status == "dropped" { body["reason"] = reason ?? "" }
+        return try await perform(method: "PATCH", path: "api/items/\(item.id)", body: body)
+    }
+
+    /// Checks a recurring item in for today, or takes the check-in back.
+    static func checkIn(_ item: BoardItem, done: Bool) async throws -> Board {
+        return try await perform(method: "POST", path: "api/items/\(item.id)/check", body: ["done": done])
+    }
+
+    static func markSeen(_ item: BoardItem) async throws -> Board {
+        return try await perform(method: "PATCH", path: "api/items/\(item.id)", body: ["seen": true])
+    }
+
     private static func perform(method: String, path: String, body: [String: Any]?) async throws -> Board {
         var url = TodoCredentials.boardURL()
         for component in path.split(separator: "/") {

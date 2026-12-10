@@ -17,6 +17,21 @@ enum BoardFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the number next to the menu bar icon counts.
+enum CountMode: String, CaseIterable, Identifiable {
+    case today
+    case all
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return "今天"
+        case .all: return "全部"
+        }
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published private(set) var board: Board?
@@ -26,6 +41,11 @@ final class AppState: ObservableObject {
     @Published private(set) var completing: Set<String> = []
     @Published private(set) var actionNotice: String?
     @Published var filter: BoardFilter = .today
+    @Published var page: DesktopPage = .board
+    @Published private(set) var statusMenuItem: BoardItem?
+    @Published var countMode: CountMode {
+        didSet { UserDefaults.standard.set(countMode.rawValue, forKey: Self.countModeKey) }
+    }
     @Published var expanded: Set<String> = []
     @Published var showDesktopPanel: Bool {
         didSet {
@@ -37,14 +57,65 @@ final class AppState: ObservableObject {
     @Published private(set) var loginError: String?
 
     let panelController = DesktopPanelController()
+    let windowController = DesktopWindowController()
 
     private static let panelKey = "TodoDesk.showDesktopPanel"
+    private static let countModeKey = "TodoDesk.countMode"
     private var timer: Timer?
     private var refreshTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
     private var boardGeneration = 0
 
     var boardTitle: String { board?.theme?.title ?? "ToDo" }
+
+    var boardTheme: BoardTheme { BoardTheme(board?.theme) }
+
+    /// The sections as the desktop window shows them: every card, with the items the web page would
+    /// keep in it (open ones first, then the closed ones theme.closedMode allows).
+    var boardSections: [DisplaySection] {
+        guard let board else { return [] }
+        let theme = boardTheme
+        return BoardLogic.sortedSections(board).compactMap { section in
+            let allGroups = BoardLogic.groups(in: board, section: section.id)
+            let groupViews = allGroups.compactMap { group -> DisplayGroup? in
+                let visible = BoardLogic.cardItems(in: board, group: group.id, theme: theme)
+                guard !visible.isEmpty else { return nil }
+                let showTitle = allGroups.count > 1 || group.title != section.title
+                let openCount = visible.filter { BoardLogic.openStatuses.contains($0.status) }.count
+                return DisplayGroup(
+                    id: group.id,
+                    title: group.title,
+                    showTitle: showTitle,
+                    items: visible,
+                    openCount: openCount
+                )
+            }
+            guard !groupViews.isEmpty else { return nil }
+            return DisplaySection(id: section.id, title: section.title, sub: section.sub, groups: groupViews)
+        }
+    }
+
+    /// The items handed off to agents that are still running today, least recently checked first.
+    var agentActiveItems: [BoardItem] {
+        guard let board else { return [] }
+        return board.items
+            .filter { BoardLogic.agentActive($0) }
+            .sorted { ($0.agent?.lastSeen ?? "") < ($1.agent?.lastSeen ?? "") }
+    }
+
+    /// Opens the status menu for an item, in the layer over the board.
+    func openStatusMenu(for item: BoardItem) {
+        statusMenuItem = item
+    }
+
+    func closeStatusMenu() {
+        statusMenuItem = nil
+    }
+
+    func groupTitle(for groupID: String) -> String? {
+        board?.groups.first { $0.id == groupID }?.title
+    }
+
 
     var openItems: [BoardItem] {
         board?.items.filter { BoardLogic.openStatuses.contains($0.status) } ?? []
@@ -58,6 +129,14 @@ final class AppState: ObservableObject {
     var openCount: Int { openItems.count }
     var todayCount: Int { todayItems.count }
 
+    /// The number next to the menu bar icon: today or all, whichever the user picked.
+    var statusCount: Int {
+        switch countMode {
+        case .today: return todayCount
+        case .all: return openCount
+        }
+    }
+
     var panelLevel: DesktopPanelController.Level {
         panelController.level
     }
@@ -68,6 +147,10 @@ final class AppState: ObservableObject {
 
     func setPanelLevel(_ level: DesktopPanelController.Level) {
         panelController.level = level
+    }
+
+    func setCountMode(_ mode: CountMode) {
+        countMode = mode
     }
 
     var visibleItemIDs: Set<String> {
@@ -96,6 +179,7 @@ final class AppState: ObservableObject {
 
     init() {
         showDesktopPanel = (UserDefaults.standard.object(forKey: Self.panelKey) as? Bool) ?? true
+        countMode = CountMode(rawValue: UserDefaults.standard.string(forKey: Self.countModeKey) ?? "") ?? .today
         launchAtLogin = SMAppService.mainApp.status == .enabled
         panelController.configure(state: self)
         refresh()
@@ -154,6 +238,69 @@ final class AppState: ObservableObject {
                 self.expanded.remove(item.id)
                 self.actionNotice = item.repeatRule == nil ? "已完成：\(item.title)" : "已打卡：\(item.title)"
                 self.clearNoticeLater()
+            } catch {
+                self.errorText = error.localizedDescription
+            }
+            self.completing.remove(item.id)
+        }
+    }
+
+    func setStatus(_ item: BoardItem, _ status: String) {
+        change(item) { try await TodoAPI.setStatus(item, status) }
+    }
+
+    /// Changes the status and the field that goes with it: where the agent runs, who it waits on, why it was dropped.
+    func setStatus(
+        _ item: BoardItem,
+        _ status: String,
+        agentWhere: String? = nil,
+        agentNote: String? = nil,
+        waitingOn: String? = nil,
+        reason: String? = nil
+    ) {
+        change(item) {
+            try await TodoAPI.setStatus(item, status, agentWhere: agentWhere, agentNote: agentNote, waitingOn: waitingOn, reason: reason)
+        }
+    }
+
+    /// Checks a recurring item in for today, or takes the check-in back.
+    func toggleCheckIn(_ item: BoardItem, done: Bool) {
+        change(item) { try await TodoAPI.checkIn(item, done: done) }
+    }
+
+    /// One write: mark the item busy, send the change, put the fresh board back.
+    private func change(_ item: BoardItem, _ send: @escaping () async throws -> Board) {
+        guard !completing.contains(item.id) else { return }
+        boardGeneration += 1
+        isLoading = false
+        completing.insert(item.id)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let board = try await send()
+                self.board = board
+                self.lastUpdated = Date()
+                self.errorText = nil
+            } catch {
+                self.errorText = error.localizedDescription
+            }
+            self.completing.remove(item.id)
+        }
+    }
+
+    /// Notes that the agent item was looked at, so the board stops flagging it as stale.
+    func markSeen(_ item: BoardItem) {
+        guard !completing.contains(item.id) else { return }
+        boardGeneration += 1
+        isLoading = false
+        completing.insert(item.id)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let board = try await TodoAPI.markSeen(item)
+                self.board = board
+                self.lastUpdated = Date()
+                self.errorText = nil
             } catch {
                 self.errorText = error.localizedDescription
             }

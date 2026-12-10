@@ -7,12 +7,7 @@ struct Board: Decodable {
     var sections: [BoardSection]
     var groups: [BoardGroup]
     var items: [BoardItem]
-    var theme: BoardTheme?
-}
-
-struct BoardTheme: Decodable {
-    var title: String?
-    var mode: String?
+    var theme: BoardTheme.ThemeFields?
 }
 
 struct BoardSection: Decodable, Identifiable {
@@ -119,6 +114,7 @@ struct DueInfo {
 struct DisplaySection: Identifiable {
     var id: String
     var title: String
+    var sub: String?
     var groups: [DisplayGroup]
 }
 
@@ -127,10 +123,12 @@ struct DisplayGroup: Identifiable {
     var title: String
     var showTitle: Bool
     var items: [BoardItem]
+    var openCount: Int
 }
 
 enum BoardLogic {
     static let openStatuses: Set<String> = ["todo", "doing", "agent", "waiting"]
+    static let statusOrder = ["todo", "doing", "agent", "waiting", "done", "dropped"]
     static let priorityRank: [String: Int] = ["high": 0, "medium": 1, "low": 2]
 
     static var calendar: Calendar {
@@ -139,7 +137,21 @@ enum BoardLogic {
         return calendar
     }
 
+    /// The same names the web page uses (web/lib/model.js LABEL).
     static func statusLabel(_ status: String) -> String {
+        switch status {
+        case "todo": return "还没做"
+        case "doing": return "我在做"
+        case "agent": return "Agent 在做"
+        case "waiting": return "等别人"
+        case "done": return "做完了"
+        case "dropped": return "不做了"
+        default: return status
+        }
+    }
+
+    /// The short names the web page shows on the pill (web/lib/model.js SHORT).
+    static func shortLabel(_ status: String) -> String {
         switch status {
         case "todo": return "还没做"
         case "doing": return "在做"
@@ -148,6 +160,18 @@ enum BoardLogic {
         case "done": return "完成"
         case "dropped": return "不做了"
         default: return status
+        }
+    }
+
+    static func statusSymbol(_ status: String) -> String {
+        switch status {
+        case "todo": return "circle"
+        case "doing": return "play.fill"
+        case "agent": return "gearshape.2.fill"
+        case "waiting": return "clock"
+        case "done": return "checkmark"
+        case "dropped": return "xmark"
+        default: return "circle"
         }
     }
 
@@ -181,11 +205,52 @@ enum BoardLogic {
                 let visible = items(in: board, group: group.id).filter { itemIDs.contains($0.id) }
                 guard !visible.isEmpty else { return nil }
                 let showTitle = allGroups.count > 1 || group.title != section.title
-                return DisplayGroup(id: group.id, title: group.title, showTitle: showTitle, items: visible)
+                let openCount = visible.filter { openStatuses.contains($0.status) }.count
+                return DisplayGroup(
+                    id: group.id,
+                    title: group.title,
+                    showTitle: showTitle,
+                    items: visible,
+                    openCount: openCount
+                )
             }
             guard !groupViews.isEmpty else { return nil }
-            return DisplaySection(id: section.id, title: section.title, groups: groupViews)
+            return DisplaySection(id: section.id, title: section.title, sub: section.sub, groups: groupViews)
         }
+    }
+
+    /// The items a card shows, the way the web page shows them: open items first (priority, then order),
+    /// then the closed ones the board still keeps (theme.closedMode: none / recent / all).
+    static func cardItems(in board: Board, group: String, theme: BoardTheme, now: Date = Date()) -> [BoardItem] {
+        let all = items(in: board, group: group)
+        let open = all.filter { openStatuses.contains($0.status) }
+        let closed = visibleClosed(all, theme: theme, now: now)
+        return open + closed
+    }
+
+    /// Which closed items a card keeps: none, only the last few days, or all of them.
+    static func visibleClosed(_ items: [BoardItem], theme: BoardTheme, now: Date = Date()) -> [BoardItem] {
+        let closed = items
+            .filter { !openStatuses.contains($0.status) }
+            .sorted { closedAt($0) > closedAt($1) }
+        switch theme.closedMode {
+        case "none":
+            return []
+        case "all":
+            return closed
+        default:
+            let days = max(1, theme.recentDays)
+            let cutoff = calendar.startOfDay(for: now)
+                .addingTimeInterval(Double(-(days - 1)) * 86_400)
+            return closed.filter { closedAt($0) >= cutoff.timeIntervalSince1970 }
+        }
+    }
+
+    /// When an item was closed (done or dropped).
+    static func closedAt(_ item: BoardItem) -> TimeInterval {
+        if let doneAt = item.doneAt, let date = parseISO(doneAt) { return date.timeIntervalSince1970 }
+        if let updated = item.updatedAt, let date = parseISO(updated) { return date.timeIntervalSince1970 }
+        return 0
     }
 
     static func todayItems(_ board: Board, now: Date = Date()) -> [BoardItem] {
@@ -383,5 +448,20 @@ enum BoardLogic {
         if let date = formatter.date(from: text) { return date }
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: text)
+    }
+
+    /// Whether a note is a long document: too long, or written as a table, list, heading or code block.
+    /// The web page puts such notes in a drawer instead of on the card (web/lib/doc.js).
+    static func isDocNote(_ note: String?) -> Bool {
+        let text = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if text.count > 200 { return true }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("|") || trimmed.hasPrefix("#") || trimmed.hasPrefix("```") { return true }
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") { return true }
+            if let first = trimmed.first, first.isNumber, trimmed.dropFirst().hasPrefix(". ") { return true }
+        }
+        return false
     }
 }

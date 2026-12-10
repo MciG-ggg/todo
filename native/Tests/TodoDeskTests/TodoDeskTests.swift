@@ -31,33 +31,6 @@ final class TodoDeskTests: XCTestCase {
         XCTAssertEqual(origin.y, visible.maxY - size.height, accuracy: 0.5)
     }
 
-    func testDueInfoCountsTheDaysFromToday() {
-        let calendar = BoardLogic.calendar
-        let today = calendar.startOfDay(for: Date())
-        let target = calendar.date(byAdding: .day, value: 3, to: today)!
-        let info = BoardLogic.dueInfo(BoardLogic.ymd(target))
-        XCTAssertNotNil(info)
-        XCTAssertEqual(info?.days, 3)
-        XCTAssertFalse(info?.isOverdue ?? true)
-    }
-
-    func testDueInfoReadsAnOverdueDate() {
-        let calendar = BoardLogic.calendar
-        let past = calendar.date(byAdding: .day, value: -5, to: Date())!
-        let info = BoardLogic.dueInfo(BoardLogic.ymd(past))
-        XCTAssertEqual(info?.days, -5)
-        XCTAssertEqual(info?.isOverdue, true)
-    }
-
-    func testRepeatLabelFollowsTheBoardRules() {
-        let everyDay = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
-        XCTAssertEqual(BoardLogic.repeatLabel(everyDay), "每天")
-        let workdays = BoardRepeat(days: [1, 2, 3, 4, 5], time: "09:00")
-        XCTAssertEqual(BoardLogic.repeatLabel(workdays), "工作日 09:00")
-        let weekend = BoardRepeat(days: [0, 6], time: nil)
-        XCTAssertEqual(BoardLogic.repeatLabel(weekend), "周末")
-    }
-
     func testResizeFollowsThePointerAndKeepsTheOrder() {
         let size = PanelResizeView.size(
             from: NSSize(width: 336, height: 468),
@@ -90,5 +63,151 @@ final class TodoDeskTests: XCTestCase {
         )
         XCTAssertEqual(tooBig.width, 720)
         XCTAssertEqual(tooBig.height, 1100)
+    }
+
+    func testDueInfoCountsTheDaysFromToday() {
+        let calendar = BoardLogic.calendar
+        let today = calendar.startOfDay(for: Date())
+        let target = calendar.date(byAdding: .day, value: 3, to: today)!
+        let info = BoardLogic.dueInfo(BoardLogic.ymd(target))
+        XCTAssertNotNil(info)
+        XCTAssertEqual(info?.days, 3)
+        XCTAssertFalse(info?.isOverdue ?? true)
+    }
+
+    func testDueInfoReadsAnOverdueDate() {
+        let calendar = BoardLogic.calendar
+        let past = calendar.date(byAdding: .day, value: -5, to: Date())!
+        let info = BoardLogic.dueInfo(BoardLogic.ymd(past))
+        XCTAssertEqual(info?.days, -5)
+        XCTAssertEqual(info?.isOverdue, true)
+    }
+
+    func testRepeatLabelFollowsTheBoardRules() {
+        let everyDay = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
+        XCTAssertEqual(BoardLogic.repeatLabel(everyDay), "每天")
+        let workdays = BoardRepeat(days: [1, 2, 3, 4, 5], time: "09:00")
+        XCTAssertEqual(BoardLogic.repeatLabel(workdays), "工作日 09:00")
+        let weekend = BoardRepeat(days: [0, 6], time: nil)
+        XCTAssertEqual(BoardLogic.repeatLabel(weekend), "周末")
+    }
+
+    func testRecentModeKeepsOnlyTheLastFewDays() {
+        var theme = BoardTheme()
+        theme.closedMode = "recent"
+        theme.recentDays = 3
+        let now = Date()
+
+        var fresh = BoardItem(id: "a", group: "g", title: "刚做完", status: "done")
+        fresh.doneAt = now.iso8601
+        var old = BoardItem(id: "b", group: "g", title: "很久前", status: "done")
+        let oldDate = BoardLogic.calendar.date(byAdding: .day, value: -10, to: now)!
+        old.doneAt = oldDate.iso8601
+
+        let visible = BoardLogic.visibleClosed([fresh, old], theme: theme, now: now)
+        XCTAssertEqual(visible.map(\.id), ["a"])
+    }
+
+    func testClosedModeNoneHidesEverything() {
+        var theme = BoardTheme()
+        theme.closedMode = "none"
+        let item = BoardItem(id: "a", group: "g", title: "做完", status: "done")
+        XCTAssertTrue(BoardLogic.visibleClosed([item], theme: theme).isEmpty)
+    }
+
+    func testClosedModeAllKeepsDroppedItemsToo() {
+        var theme = BoardTheme()
+        theme.closedMode = "all"
+        let done = BoardItem(id: "a", group: "g", title: "做完", status: "done")
+        let dropped = BoardItem(id: "b", group: "g", title: "不做", status: "dropped")
+        XCTAssertEqual(BoardLogic.visibleClosed([done, dropped], theme: theme).count, 2)
+    }
+
+    func testLongNotesAreKeptOutOfTheCard() {
+        XCTAssertFalse(BoardLogic.isDocNote("一句话的备注"))
+        XCTAssertFalse(BoardLogic.isDocNote("普通的备注，第二行也是"))
+        XCTAssertTrue(BoardLogic.isDocNote("| 列 | 表 |"))
+        XCTAssertTrue(BoardLogic.isDocNote("- 第一条\n- 第二条"))
+        XCTAssertTrue(BoardLogic.isDocNote("# 标题"))
+        XCTAssertTrue(BoardLogic.isDocNote(String(repeating: "长", count: 201)))
+    }
+
+    func testAccentColorReadsTheHslTheBoardStores() {
+        XCTAssertNotNil(BoardTheme.parseHSL("hsl(200 29% 45%)"))
+        XCTAssertNotNil(BoardTheme.parseHSL("hsl(200, 29%, 45%)"))
+        XCTAssertNil(BoardTheme.parseHSL("red"))
+    }
+
+    func testStatusNamesMatchTheWebPage() {
+        XCTAssertEqual(BoardLogic.statusLabel("todo"), "还没做")
+        XCTAssertEqual(BoardLogic.statusLabel("doing"), "我在做")
+        XCTAssertEqual(BoardLogic.statusLabel("agent"), "Agent 在做")
+        XCTAssertEqual(BoardLogic.statusLabel("waiting"), "等别人")
+        XCTAssertEqual(BoardLogic.statusLabel("done"), "做完了")
+        XCTAssertEqual(BoardLogic.statusLabel("dropped"), "不做了")
+        XCTAssertEqual(BoardLogic.shortLabel("doing"), "在做")
+        XCTAssertEqual(BoardLogic.shortLabel("done"), "完成")
+    }
+
+    func testStatusOrderIsTheWebPagesOrder() {
+        XCTAssertEqual(
+            BoardLogic.statusOrder,
+            ["todo", "doing", "agent", "waiting", "done", "dropped"]
+        )
+    }
+
+    func testOpenItemsAreTheFourTheWebPageCounts() {
+        XCTAssertEqual(BoardLogic.openStatuses, ["todo", "doing", "agent", "waiting"])
+    }
+
+    func testARecurringItemHasNoDoneStatusInTheMenu() {
+        let plain = BoardItem(id: "a", group: "g", title: "普通", status: "todo")
+        XCTAssertTrue(StatusMenuRules.statuses(for: plain).contains("done"))
+
+        var recurring = BoardItem(id: "b", group: "g", title: "每天", status: "todo")
+        recurring.repeatRule = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
+        XCTAssertFalse(StatusMenuRules.statuses(for: recurring).contains("done"))
+        XCTAssertEqual(StatusMenuRules.statuses(for: recurring).count, 5)
+    }
+
+    func testCheckInOnlyForRecurringItemsThatAreDueToday() {
+        let plain = BoardItem(id: "a", group: "g", title: "普通", status: "todo")
+        XCTAssertFalse(StatusMenuRules.canCheckIn(plain))
+
+        var recurring = BoardItem(id: "b", group: "g", title: "每天", status: "todo")
+        recurring.repeatRule = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
+        XCTAssertTrue(StatusMenuRules.canCheckIn(recurring))
+        XCTAssertEqual(StatusMenuRules.checkInLabel(recurring), "今天做完了")
+
+        // Done for today: the line takes the check-in back.
+        recurring.doneDates = [BoardLogic.ymd(Date())]
+        XCTAssertEqual(StatusMenuRules.checkInLabel(recurring), "取消今天的打卡")
+
+        // A closed item is not open, so there is nothing to check in.
+        recurring.status = "done"
+        XCTAssertFalse(StatusMenuRules.canCheckIn(recurring))
+    }
+
+    func testAgentWaitingAndDroppedAskBeforeChanging() {
+        XCTAssertTrue(StatusMenuRules.asksBeforeChanging(to: "agent"))
+        XCTAssertTrue(StatusMenuRules.asksBeforeChanging(to: "waiting"))
+        XCTAssertTrue(StatusMenuRules.asksBeforeChanging(to: "dropped"))
+        XCTAssertFalse(StatusMenuRules.asksBeforeChanging(to: "todo"))
+        XCTAssertFalse(StatusMenuRules.asksBeforeChanging(to: "doing"))
+        XCTAssertFalse(StatusMenuRules.asksBeforeChanging(to: "done"))
+    }
+
+    func testCountModeDecidesWhatTheMenuBarShows() {
+        XCTAssertEqual(CountMode.allCases.map(\.rawValue), ["today", "all"])
+        XCTAssertEqual(CountMode.today.title, "今天")
+        XCTAssertEqual(CountMode.all.title, "全部")
+    }
+}
+
+private extension Date {
+    var iso8601: String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: self)
     }
 }
