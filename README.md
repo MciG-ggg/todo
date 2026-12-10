@@ -99,6 +99,17 @@ todo done tmw3jptu737z --actor claude
 
 The CLI and the web board read the same data.
 
+## macOS client
+
+`native/` contains TodoDesk, a macOS client: a menu bar icon with the open count, a popover with today/all views, and a live desktop panel that sits on the desktop and refreshes every 30 seconds. The circle at the start of each row completes an item (or checks in a recurring one) through the same API; other edits still go through the web board or the CLI.
+
+```sh
+cd native
+./scripts/install.sh
+```
+
+The app is copied to `~/Applications/TodoDesk.app`. If the board has a password, write it to `~/.config/todo/password` (launching from Finder does not inherit shell environment variables). See `native/README.md` for details.
+
 ## Canvas
 
 With `CANVAS_HOST` (for example `canvas.instructure.com`) and an access token in `CANVAS_TOKEN`, the server reads your courses' assignments every three hours, and whenever you press the sync button. Assignments that are still open become items with their due dates, in a card you choose in the settings. Submitted ones are marked done. Your own edits are never overwritten, and items you delete are not imported again. The board only reads from Canvas, never writes.

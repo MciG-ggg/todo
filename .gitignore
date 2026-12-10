@@ -2,3 +2,6 @@
 node_modules/
 data/
 deploy/deploy.env
+native/.build/
+native/.swiftpm/
+native/dist/
