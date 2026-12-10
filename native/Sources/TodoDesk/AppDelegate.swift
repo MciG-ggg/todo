@@ -4,16 +4,27 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var state: AppState?
     private var menuBar: MenuBarController?
+    private var windowController: DesktopWindowController?
+    private var panelController: DesktopPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The app is the main way in: it has a Dock icon and opens the board window on launch.
         // The menu bar item and the desktop panel are shortcuts to the same board.
         let state = AppState()
         self.state = state
+        // The controllers are owned here, not by AppState: a controller holds a window whose
+        // SwiftUI views hold AppState, so AppState holding the controller would close a cycle.
+        let windowController = DesktopWindowController()
+        let panelController = DesktopPanelController()
+        self.windowController = windowController
+        self.panelController = panelController
+        state.windowController = windowController
+        state.panelController = panelController
         self.menuBar = MenuBarController(state: state)
-        state.windowController.configure(state: state)
-        state.panelController.setVisible(state.showDesktopPanel)
-        state.windowController.show(page: .board)
+        windowController.configure(state: state)
+        panelController.configure(state: state)
+        panelController.setVisible(state.showDesktopPanel)
+        windowController.show(page: .board)
         NSApp.setActivationPolicy(.regular)
         buildMainMenu()
     }
@@ -53,15 +64,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
-        state?.windowController.show(page: .settings)
+        windowController?.show(page: .settings)
     }
 
     @objc private func openWindow() {
-        state?.windowController.show(page: .board)
+        windowController?.show(page: .board)
     }
 
     @objc private func showBoardPage() {
-        state?.windowController.show(page: .board)
+        windowController?.show(page: .board)
     }
 
     @objc private func openBoard() {

@@ -544,8 +544,8 @@ struct MenuFooter: View {
     var body: some View {
         HStack(spacing: 6) {
             FooterButton(title: "看板", symbol: "safari") { state.openBoard() }
-            FooterButton(title: "窗口", symbol: "macwindow") { state.windowController.show(page: .board) }
-            FooterButton(title: "设置", symbol: "gearshape") { state.windowController.show(page: .settings) }
+            FooterButton(title: "窗口", symbol: "macwindow") { state.windowController?.show(page: .board) }
+            FooterButton(title: "设置", symbol: "gearshape") { state.windowController?.show(page: .settings) }
             FooterButton(
                 title: state.showDesktopPanel ? "收贴片" : "贴片",
                 symbol: "rectangle.on.rectangle"

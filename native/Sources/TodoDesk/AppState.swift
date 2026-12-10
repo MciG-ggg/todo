@@ -52,15 +52,18 @@ final class AppState: ObservableObject {
     @Published var showDesktopPanel: Bool {
         didSet {
             UserDefaults.standard.set(showDesktopPanel, forKey: Self.panelKey)
-            panelController.setVisible(showDesktopPanel)
+            panelController?.setVisible(showDesktopPanel)
             notifySettingsObservers()
         }
     }
     @Published var launchAtLogin: Bool = false
     @Published private(set) var loginError: String?
 
-    let panelController = DesktopPanelController()
-    let windowController = DesktopWindowController()
+    /// The controllers live outside AppState on purpose: they hold windows whose SwiftUI views
+    /// hold AppState again, and AppState holding them would make a cycle that SwiftUI cannot
+    /// tear down cleanly (it crashes in objc_retain while releasing the window).
+    weak var panelController: DesktopPanelController?
+    weak var windowController: DesktopWindowController?
 
     private static let panelKey = "TodoDesk.showDesktopPanel"
     private static let countModeKey = "TodoDesk.countMode"
@@ -190,15 +193,15 @@ final class AppState: ObservableObject {
     }
 
     var panelLevel: DesktopPanelController.Level {
-        panelController.level
+        panelController?.level ?? .desktop
     }
 
     func togglePanelLevel() {
-        panelController.level = panelLevel == .floating ? .desktop : .floating
+        panelController?.level = panelLevel == .floating ? .desktop : .floating
     }
 
     func setPanelLevel(_ level: DesktopPanelController.Level) {
-        panelController.level = level
+        panelController?.level = level
     }
 
     func setCountMode(_ mode: CountMode) {
@@ -233,7 +236,7 @@ final class AppState: ObservableObject {
         showDesktopPanel = (UserDefaults.standard.object(forKey: Self.panelKey) as? Bool) ?? true
         countMode = CountMode(rawValue: UserDefaults.standard.string(forKey: Self.countModeKey) ?? "") ?? .today
         launchAtLogin = SMAppService.mainApp.status == .enabled
-        panelController.configure(state: self)
+        panelController?.configure(state: self)
         refresh()
         let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }

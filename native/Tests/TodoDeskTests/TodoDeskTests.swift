@@ -237,3 +237,27 @@ final class ObserverTests: XCTestCase {
         XCTAssertEqual(state.boardObserverCountForTest, 0)
     }
 }
+
+/// AppState must not own the controllers: they hold windows whose SwiftUI views hold AppState
+/// again, and SwiftUI cannot tear that cycle down (it crashes in objc_retain).
+@MainActor
+final class OwnershipTests: XCTestCase {
+    func testAppStateDoesNotOwnTheControllers() {
+        let state = AppState()
+        XCTAssertNil(state.windowController)
+        XCTAssertNil(state.panelController)
+    }
+
+    func testTheControllerDoesNotKeepTheStateAlive() {
+        let controller = DesktopWindowController()
+        weak var weakState: AppState?
+        do {
+            let state = AppState()
+            weakState = state
+            controller.configure(state: state)
+            XCTAssertNotNil(weakState)
+        }
+        // The controller holds the state weakly, so the state is gone once this scope ends.
+        XCTAssertNil(weakState)
+    }
+}

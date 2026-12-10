@@ -106,7 +106,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func openWindow() {
-        state.windowController.show(page: .board)
+        state.windowController?.show(page: .board)
     }
 
     @objc private func showList() {
@@ -114,7 +114,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func openSettings() {
-        state.windowController.show(page: .settings)
+        state.windowController?.show(page: .settings)
     }
 
     @objc private func togglePanel() {
@@ -139,7 +139,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         if let lastClosedAt, Date().timeIntervalSince(lastClosedAt) < 0.25 {
             return
         }
-        state.windowController.show(page: .board)
+        state.windowController?.show(page: .board)
     }
 
     /// The small list that hangs off the icon, for a quick look without opening the window.
