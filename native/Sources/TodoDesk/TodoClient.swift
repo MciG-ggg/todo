@@ -64,12 +64,44 @@ enum TodoAPI {
     }
 
     /// Checks a recurring item in for today, or takes the check-in back.
-    static func checkIn(_ item: BoardItem, done: Bool) async throws -> Board {
-        return try await perform(method: "POST", path: "api/items/\(item.id)/check", body: ["done": done])
+    static func checkIn(_ item: BoardItem, done: Bool, date: String? = nil) async throws -> Board {
+        var body: [String: Any] = ["done": done]
+        if let date { body["date"] = date }
+        return try await perform(method: "POST", path: "api/items/\(item.id)/check", body: body)
     }
 
     static func markSeen(_ item: BoardItem) async throws -> Board {
         return try await perform(method: "PATCH", path: "api/items/\(item.id)", body: ["seen": true])
+    }
+
+    /// Changes the fields the editor and the date and repeat menus write. An empty due date or
+    /// priority clears it; a repeat with no days clears the rule.
+    static func update(_ item: BoardItem, fields: [String: Any]) async throws -> Board {
+        try await perform(method: "PATCH", path: "api/items/\(item.id)", body: fields)
+    }
+
+    /// Moves an item up or down among the open items of its card.
+    static func move(_ item: BoardItem, direction: String) async throws -> Board {
+        try await perform(
+            method: "POST",
+            path: "api/items/\(item.id)/move",
+            body: ["dir": direction, "within": "open"]
+        )
+    }
+
+    static func addComment(_ item: BoardItem, text: String) async throws -> Board {
+        try await perform(method: "POST", path: "api/items/\(item.id)/comments", body: ["text": text])
+    }
+
+    static func remove(_ item: BoardItem) async throws -> Board {
+        try await perform(method: "DELETE", path: "api/items/\(item.id)", body: nil)
+    }
+
+    /// Adds an item on a card. An empty project is left off, so the item is not filed under a blank name.
+    static func addItem(group: String, title: String, project: String? = nil) async throws -> Board {
+        var body: [String: Any] = ["group": group, "title": title]
+        if let project, !project.isEmpty { body["project"] = project }
+        return try await perform(method: "POST", path: "api/items", body: body)
     }
 
     private static func perform(method: String, path: String, body: [String: Any]?) async throws -> Board {

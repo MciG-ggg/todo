@@ -92,6 +92,21 @@ test("the items table has a priority column", () => {
   s.close();
 });
 
+test("the project of an item survives a trip through the database", () => {
+  const doc = same(FULL);
+  doc.items.push({ id: "p1", group: "g1", title: "in a project", status: "todo", order: 50, project: "看板" });
+  const back = roundTrip(doc);
+  assert.equal(back.items.find((i) => i.id === "p1").project, "看板");
+  assert.equal(back.items.find((i) => i.id === "a").project, undefined);
+});
+
+test("the items table has a project column", () => {
+  const dir = tmp(), s = openStore(dir);
+  const cols = new DatabaseSync(join(dir, "todo.db")).prepare("PRAGMA table_info(items)").all().map((c) => c.name);
+  assert.ok(cols.includes("project"));
+  s.close();
+});
+
 test("the sample board comes back from the database unchanged", () => {
   const doc = sampleDoc();
   assert.deepEqual(roundTrip(doc), same(doc));

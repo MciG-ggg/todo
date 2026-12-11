@@ -12,6 +12,12 @@ struct BoardTheme: Hashable {
     var closedMode: String = "recent"
     var recentDays: Int = 3
     var title: String = "ToDo"
+    var showsHero = true
+    var heroStyle: String = "landscape"
+    var heroHeight: Int = 220
+    var showsRepeat = true
+    var showsCalendar = true
+    var showsDone = true
 
     init() {}
 
@@ -26,6 +32,12 @@ struct BoardTheme: Hashable {
         closedMode = theme.closedMode ?? closedMode
         recentDays = theme.recentDays ?? recentDays
         title = theme.title ?? title
+        showsHero = theme.hero ?? showsHero
+        heroStyle = theme.heroStyle ?? heroStyle
+        heroHeight = theme.heroHeight ?? heroHeight
+        showsRepeat = theme.showRepeat ?? showsRepeat
+        showsCalendar = theme.showCalendar ?? showsCalendar
+        showsDone = theme.showDone ?? showsDone
     }
 
     struct ThemeFields: Decodable {
@@ -38,6 +50,12 @@ struct BoardTheme: Hashable {
         var layout: String?
         var closedMode: String?
         var recentDays: Int?
+        var hero: Bool?
+        var heroStyle: String?
+        var heroHeight: Int?
+        var showRepeat: Bool?
+        var showCalendar: Bool?
+        var showDone: Bool?
     }
 
     /// The accent color, as the web page reads it: "hsl(200 29% 45%)" or any CSS color.
@@ -45,6 +63,17 @@ struct BoardTheme: Hashable {
         guard !accent.isEmpty else { return .primary }
         if let hsl = Self.parseHSL(accent) { return hsl }
         return Color(accent)
+    }
+
+    /// The "doing" pill. With no accent the web page fills it with the ink and writes on it
+    /// with the page background, so a light pill in dark mode keeps dark text.
+    var doingFill: Color { accent.isEmpty ? .primary : accentColor }
+
+    var doingInk: Color {
+        guard !accent.isEmpty, let lightness = Self.lightness(accent) else {
+            return Color(nsColor: .windowBackgroundColor)
+        }
+        return lightness > 0.62 ? Color(nsColor: .windowBackgroundColor) : .white
     }
 
     var radiusValue: CGFloat { CGFloat(radius) }
@@ -66,5 +95,18 @@ struct BoardTheme: Hashable {
               let saturation = Double(parts[1].replacingOccurrences(of: "%", with: "")),
               let lightness = Double(parts[2].replacingOccurrences(of: "%", with: "")) else { return nil }
         return Color(hue: hue / 360, saturation: saturation / 100, brightness: lightness / 100)
+    }
+
+    static func lightness(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard trimmed.lowercased().hasPrefix("hsl("), trimmed.hasSuffix(")") else { return nil }
+        let body = trimmed.dropFirst(4).dropLast()
+        let parts = body
+            .replacingOccurrences(of: ",", with: " ")
+            .split(whereSeparator: { $0 == " " || $0 == "/" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count >= 3,
+              let value = Double(parts[2].replacingOccurrences(of: "%", with: "")) else { return nil }
+        return value / 100
     }
 }

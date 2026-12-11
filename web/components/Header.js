@@ -18,6 +18,10 @@ export function Header() {
     ${doc.demo?.repo ? html`<a class="demo-tag" href=${doc.demo.repo} target="_blank" rel="noopener noreferrer">GitHub</a>` : null}
     <div class="grow"></div>
     <span class="hdr-meta">${today()} · ${ago(doc.updatedAt)}更新</span>
+    <span class="seg viewseg">
+      <button class=${ui.view === "projects" ? "" : "on"} onClick=${() => setUi({ view: "board" })}>看板</button>
+      <button class=${ui.view === "projects" ? "on" : ""} onClick=${() => setUi({ view: "projects" })}>项目</button>
+    </span>
     <button class=${`tbtn edit-btn ${ui.editMode ? "on" : ""}`}
       onClick=${() => setUi((u) => ({ editMode: !u.editMode, editing: null, adding: null }))}>${ui.editMode ? "完成编辑" : "编辑布局"}</button>
     <button class="tbtn" onClick=${() => setUi({ settings: true })}>设置</button>

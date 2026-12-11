@@ -13,6 +13,7 @@ The interface is in Chinese.
 ## Features
 
 - Sections, cards and items that you arrange on the page; inline Markdown in titles and notes
+- A project view: give an item a project name and the header switches to show every project with its items, wherever they sit on the board
 - Recurring items with daily check-ins, streaks, and an optional time at which their day rolls over; a day that has passed without a check-in is a red cross and cannot be checked in afterwards
 - Due dates, including AoE, and a month calendar
 - Done items stay in their card for a few days, then fold away; a chart of what got done (two weeks of bars, or a heatmap)
@@ -90,8 +91,11 @@ npm link
 ```sh
 todo today                       # what I should do now, what agents are running, check-ins due today, check-ins that were missed
 todo list --group 在飞           # one card
+todo list --project nanovllm     # only the items of one project
+todo projects                    # the projects, with how many are open
 todo get tmw3jptu737z            # one item, full note
 todo add "看 PR" --group 工程    # add an item
+todo set tmw3jptu737z --project 看板  # put an item in a project
 todo done tmw3jptu737z --actor claude
 ```
 
@@ -101,7 +105,7 @@ The CLI and the web board read the same data.
 
 ## macOS client
 
-`native/` contains TodoDesk, the macOS client. The window is the main way in: a board page laid out like the web page (overview, agent block, sections with cards) and a settings page. Clicking the status pill opens the same status menu the web page has, so an item can be moved to any state, including back from done. The menu bar icon and the desktop panel are shortcuts to the same board.
+`native/` contains TodoDesk, the macOS client. The window is the main way in: a board page laid out like the web page (overview, agent block, sections with cards) and a settings page. Clicking the status pill opens the same status menu the web page has: any state, including back from done, then the due date, the repeat rule and edit. Open items can also move up and down inside their card. A card, a project, the menu-bar list and the desktop panel can add an item the way the web page does: a title, and the card it goes on. The menu bar icon and the desktop panel are shortcuts to the same board.
 
 ```sh
 cd native

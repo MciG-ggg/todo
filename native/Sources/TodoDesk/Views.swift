@@ -33,13 +33,16 @@ struct MenuView: View {
     var body: some View {
         VStack(spacing: 0) {
             BoardHeader(state: state)
-            FilterBar(state: state)
+            FilterBar(state: state, selection: state.listFilter)
             Divider()
             if let error = state.errorText {
                 ErrorBanner(text: error)
             }
+            AddItemRow(state: state, preferToday: state.listFilter.filter == .today)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 4)
             ZStack(alignment: .bottom) {
-                BoardList(state: state)
+                BoardList(state: state, selection: state.listFilter, source: .menuBar, checkIn: true)
                 if let notice = state.actionNotice {
                     NoticeToast(text: notice)
                         .frame(maxWidth: 330)
@@ -53,12 +56,18 @@ struct MenuView: View {
         }
         .frame(width: 372, height: 560)
         .background(Color.clear)
-        .overlay {
-            if let menuItem = state.statusMenuItem {
-                StatusMenuLayer(item: menuItem, state: state) {
-                    state.closeStatusMenu()
+        .coordinateSpace(name: "board")
+        .overlayPreferenceValue(PillAnchorKey.self) { anchors in
+            Group {
+                if let menuItem = state.statusMenuItem, state.statusMenuSource == .menuBar {
+                    let token = PillAnchorKey.key(.menuBar, menuItem.id)
+                    StatusMenuLayer(item: menuItem, state: state, anchor: anchors[token] ?? .zero) {
+                        state.closeStatusMenu()
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                 }
             }
+            .animation(BoardMotion.quick, value: state.statusMenuItem?.id)
         }
     }
 }
@@ -101,13 +110,16 @@ struct DesktopPanelView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
 
-            FilterBar(state: state, compact: true)
+            FilterBar(state: state, selection: state.listFilter, compact: true)
             Divider()
             if let error = state.errorText {
                 ErrorBanner(text: error)
             }
+            AddItemRow(state: state, compact: true, preferToday: state.listFilter.filter == .today)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 2)
             ZStack(alignment: .bottom) {
-                BoardList(state: state, compact: true)
+                BoardList(state: state, selection: state.listFilter, compact: true, source: .panel)
                 if let notice = state.actionNotice {
                     NoticeToast(text: notice)
                         .frame(maxWidth: 300)
@@ -143,12 +155,18 @@ struct DesktopPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
-        .overlay {
-            if let menuItem = state.statusMenuItem {
-                StatusMenuLayer(item: menuItem, state: state) {
-                    state.closeStatusMenu()
+        .coordinateSpace(name: "board")
+        .overlayPreferenceValue(PillAnchorKey.self) { anchors in
+            Group {
+                if let menuItem = state.statusMenuItem, state.statusMenuSource == .panel {
+                    let token = PillAnchorKey.key(.panel, menuItem.id)
+                    StatusMenuLayer(item: menuItem, state: state, anchor: anchors[token] ?? .zero) {
+                        state.closeStatusMenu()
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                 }
             }
+            .animation(BoardMotion.quick, value: state.statusMenuItem?.id)
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
@@ -199,21 +217,43 @@ struct BoardHeader: View {
 
 struct FilterBar: View {
     @ObservedObject var state: AppState
+    @ObservedObject var selection: ListFilter
     var compact = false
 
     var body: some View {
-        Picker("筛选", selection: Binding(
-            get: { state.filter },
-            set: { state.filter = $0 }
-        )) {
-            Text("今天 \(state.todayCount)").tag(BoardFilter.today)
-            Text("全部 \(state.openCount)").tag(BoardFilter.all)
+        HStack(spacing: 0) {
+            filterButton(
+                selection.todayView == .done ? "今天做完 \(state.todayDoneCount)" : "今天要做 \(state.todayCount)",
+                on: selection.filter == .today
+            ) {
+                state.pressToday()
+            }
+            filterButton("全部 \(state.openCount)", on: selection.filter == .all) {
+                state.pressAll()
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(compact ? .small : .regular)
+        .background(Color.primary.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .animation(BoardMotion.quick, value: selection.filter)
+        .animation(BoardMotion.quick, value: selection.todayView)
         .padding(.horizontal, compact ? 12 : 14)
         .padding(.bottom, compact ? 8 : 10)
+    }
+
+    private func filterButton(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: compact ? 11 : 12, weight: on ? .semibold : .regular))
+                .frame(maxWidth: .infinity, minHeight: compact ? 28 : 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(on ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+                        .padding(2)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
     }
 }
 
@@ -241,23 +281,49 @@ struct ErrorBanner: View {
 
 struct BoardList: View {
     @ObservedObject var state: AppState
+    @ObservedObject var selection: ListFilter
     var compact = false
+    var source: MenuSource = .menuBar
+    /// The menu-bar popover keeps the weekly check-in here. The desktop sticker does not.
+    var checkIn = false
+
+    private var showCheckIn: Bool {
+        checkIn && selection.filter == .today && !checkInItems.isEmpty
+    }
+
+    private var checkInItems: [BoardItem] {
+        state.board?.items.filter { item in
+            BoardLogic.openStatuses.contains(item.status) && !(item.repeatRule?.days ?? []).isEmpty
+        } ?? []
+    }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
+            VStack(alignment: .leading, spacing: compact ? 10 : 14) {
+                if showCheckIn {
+                    MenuCheckIn(state: state, items: checkInItems)
+                }
                 if state.displaySections.isEmpty {
-                    EmptyState(hasBoard: state.board != nil, filter: state.filter)
+                    if showCheckIn {
+                        Text(selection.todayView == .done ? "今天还没有做完的。" : "今天没有别的要处理的。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    } else {
+                        EmptyState(hasBoard: state.board != nil, filter: selection.filter, todayView: selection.todayView)
+                    }
                 } else {
-                    ForEach(state.displaySections) { section in
-                        sectionView(section)
+                    LazyVStack(alignment: .leading, spacing: compact ? 10 : 14) {
+                        ForEach(state.displaySections) { section in
+                            sectionView(section)
+                        }
                     }
                 }
             }
             .padding(.horizontal, compact ? 10 : 14)
             .padding(.vertical, compact ? 9 : 12)
         }
-        .coordinateSpace(name: "board")
     }
 
     private func sectionView(_ section: DisplaySection) -> some View {
@@ -282,7 +348,7 @@ struct BoardList: View {
                 }
                 VStack(spacing: 5) {
                     ForEach(group.items) { item in
-                        ItemRow(state: state, item: item, compact: compact)
+                        ItemRow(state: state, item: item, compact: compact, source: source)
                     }
                 }
             }
@@ -293,18 +359,163 @@ struct BoardList: View {
 struct EmptyState: View {
     let hasBoard: Bool
     let filter: BoardFilter
+    var todayView: TodayView = .open
 
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: hasBoard ? "checkmark.circle" : "wifi.exclamationmark")
                 .font(.system(size: 22))
                 .foregroundStyle(.tertiary)
-            Text(hasBoard ? (filter == .today ? "今天没有要处理的。" : "没有未完成的条目。") : "正在连接 127.0.0.1:4404")
+            Text(message)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 48)
+    }
+
+    private var message: String {
+        guard hasBoard else { return "正在连接 127.0.0.1:4404" }
+        if filter == .all { return "没有未完成的条目。" }
+        return todayView == .done ? "今天还没有做完的。" : "今天没有要处理的。"
+    }
+}
+
+/// Weekly check-in for the menu-bar popover. Same rules as the web table: click today to check in,
+/// click a finished day to undo, and a missed or future day cannot be filled in.
+struct MenuCheckIn: View {
+    @ObservedObject var state: AppState
+    let items: [BoardItem]
+    @State private var offset = 0
+
+    private var days: [Date] { BoardLogic.week(offset: offset) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            dayHeader
+            ForEach(items) { item in
+                row(item)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        )
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text("打卡")
+                .font(.system(size: 12, weight: .semibold))
+            Text(range)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Button { withAnimation(BoardMotion.list) { offset -= 1 } } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .help("上一周")
+            Button("本周") { withAnimation(BoardMotion.list) { offset = 0 } }
+                .buttonStyle(.plain)
+                .font(.system(size: 10, weight: offset == 0 ? .semibold : .regular))
+                .disabled(offset == 0)
+            Button { withAnimation(BoardMotion.list) { offset += 1 } } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .help("下一周")
+            Spacer(minLength: 4)
+            Text(summary)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var dayHeader: some View {
+        HStack(spacing: 2) {
+            Color.clear.frame(width: 86, height: 1)
+            ForEach(days, id: \.timeIntervalSince1970) { day in
+                let today = BoardLogic.calendar.isDateInToday(day)
+                VStack(spacing: 0) {
+                    Text(Self.weekdayName(day))
+                    Text("\(BoardLogic.calendar.component(.day, from: day))")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 9, weight: today ? .bold : .regular))
+                .foregroundStyle(today ? Color.primary : Color.secondary)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func row(_ item: BoardItem) -> some View {
+        HStack(spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(item.title)
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
+                if let note = caption(item) {
+                    Text(note)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 86, alignment: .leading)
+            ForEach(days, id: \.timeIntervalSince1970) { day in
+                CheckInCell(item: item, day: day, state: state)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func caption(_ item: BoardItem) -> String? {
+        guard let repeatState = BoardLogic.repeatState(item) else { return nil }
+        if repeatState.streak > 0 { return "\(repeatState.label) · 连续 \(repeatState.streak)" }
+        return repeatState.label
+    }
+
+    private static func weekdayName(_ date: Date) -> String {
+        let names = ["日", "一", "二", "三", "四", "五", "六"]
+        let index = BoardLogic.calendar.component(.weekday, from: date) - 1
+        return names[max(0, min(6, index))]
+    }
+
+    private var range: String {
+        guard let first = days.first, let last = days.last else { return "" }
+        let calendar = BoardLogic.calendar
+        let start = calendar.dateComponents([.month, .day], from: first)
+        let end = calendar.dateComponents([.month, .day], from: last)
+        return "\(start.month ?? 0)月\(start.day ?? 0)日–\(end.month ?? 0)月\(end.day ?? 0)日"
+    }
+
+    private var summary: String {
+        var total = 0
+        var got = 0
+        var missed = 0
+        for item in items {
+            for day in days {
+                switch BoardLogic.dayState(item, on: day) {
+                case "done": total += 1; got += 1
+                case "today": total += 1
+                case "missed": total += 1; missed += 1
+                case "future": total += 1
+                default: break
+                }
+            }
+        }
+        let week = offset == 0 ? "这周" : "那周"
+        return missed > 0 ? "\(week) \(got)/\(total) · 逾期 \(missed)" : "\(week) \(got)/\(total)"
     }
 }
 
@@ -312,6 +523,7 @@ struct ItemRow: View {
     @ObservedObject var state: AppState
     let item: BoardItem
     var compact = false
+    var source: MenuSource = .menuBar
     @State private var hovering = false
 
     private var expanded: Bool { state.expanded.contains(item.id) }
@@ -320,7 +532,7 @@ struct ItemRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 7) {
-            CompleteButton(state: state, item: item, compact: compact)
+            CompleteButton(state: state, item: item, compact: compact, source: source)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -330,10 +542,13 @@ struct ItemRow: View {
                             .frame(width: 5, height: 5)
                             .offset(y: -1)
                     }
-                    Text(item.title)
-                        .font(.system(size: compact ? 11.5 : 12.5, weight: item.priority == "high" ? .semibold : .regular))
-                        .lineLimit(expanded ? nil : 2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    StrikeTitle(
+                        text: item.title,
+                        font: .system(size: compact ? 11.5 : 12.5, weight: item.priority == "high" ? .semibold : .regular),
+                        lineLimit: expanded ? nil : 2,
+                        struck: item.status == "done" || item.status == "dropped",
+                        drawing: state.isStriking(item.id)
+                    )
                     Spacer(minLength: 3)
                     if let due {
                         DueBadge(info: due)
@@ -355,6 +570,9 @@ struct ItemRow: View {
                     }
                     if let waiting = item.waitingOn, item.status == "waiting" {
                         Text("等 \(waiting)")
+                    }
+                    if let count = item.comments?.count, count > 0 {
+                        Text("💬 \(count)")
                     }
                 }
                 .font(.system(size: 9.5))
@@ -416,6 +634,14 @@ struct ItemRow: View {
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
             }
+            if let comments = item.comments, !comments.isEmpty {
+                ForEach(comments.suffix(3).reversed()) { comment in
+                    Text("\(comment.actor)：\(comment.text)")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
         }
         .padding(.top, 1)
     }
@@ -446,6 +672,7 @@ struct CompleteButton: View {
     @ObservedObject var state: AppState
     let item: BoardItem
     var compact = false
+    var source: MenuSource = .menuBar
     @State private var hovering = false
 
     private var recurring: RepeatState? { BoardLogic.repeatState(item) }
@@ -477,9 +704,15 @@ struct CompleteButton: View {
         }
         .frame(width: 17, height: 18)
         .contentShape(Rectangle())
+        .background(
+            AnchorProbe(
+                active: state.statusMenuItem?.id == item.id && state.statusMenuSource == source,
+                token: PillAnchorKey.key(source, item.id)
+            )
+        )
         .onTapGesture {
             guard !busy else { return }
-            state.openStatusMenu(for: item)
+            state.openStatusMenu(for: item, from: source)
         }
         .onHover { hovering = $0 }
         .help("改状态")

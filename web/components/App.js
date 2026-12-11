@@ -14,6 +14,7 @@ import { CalendarBlock } from "./Calendar.js";
 import { SectionBlock, AddSection, shownSections } from "./Section.js";
 import { DoneBlock } from "./Done.js";
 import { Goals } from "./Goals.js";
+import { ProjectsView } from "./Projects.js";
 import { Toc } from "./Toc.js";
 import { Settings } from "./Settings.js";
 import { Detail } from "./Detail.js";
@@ -22,7 +23,7 @@ import { Popover } from "./Popover.js";
 // The whole board: the data (useDoc), transient page state (ui, the open popover, the toast at the bottom) and the blocks
 // from top to bottom. These reach the components through Ctx (see ctx.js for what each one is)
 export function App() {
-  const [ui, setUiState] = useState({ editMode: false, editing: null, adding: null, settings: false, detail: null, locate: null });
+  const [ui, setUiState] = useState({ editMode: false, editing: null, adding: null, settings: false, detail: null, locate: null, view: "board", projectFocus: null });
   const [pop, setPop] = useState(null);
   // A closed popover stays a moment longer to animate out (the menu fades, the sheet slides down); it cannot be clicked then
   const [shownPop, popLeaving] = useLingering(pop, reducedMotion() ? 0 : 220);
@@ -62,20 +63,27 @@ export function App() {
 
   if (!doc) return html`<main><div class="container"><div class="card" style="margin-top:40px">${err ? `读不到数据：${err}` : "加载中……"}</div></div></main>`;
   const t = doc.theme || {};
+  const byProject = ui.view === "projects";
+  // The two views: the board as it is, and the same items grouped by project
+  const body = byProject
+    ? [html`<${ProjectsView} key="projects" />`]
+    : [
+      t.showStats !== false ? html`<${Overview} key="stats" />` : null,
+      html`<${AgentBlock} key="agent" />`,
+      t.showRepeat !== false ? html`<${RepeatBlock} key="repeat" />` : null,
+      t.showCalendar !== false ? html`<${CalendarBlock} key="calendar" />` : null,
+      ...shownSections(doc, ui).map((s) => html`<${SectionBlock} key=${s.id} section=${s} />`),
+      ui.editMode ? html`<${AddSection} key="add" />` : null,
+      t.showDone !== false ? html`<${DoneBlock} key="done" />` : null,
+      html`<${Goals} key="goals" />`,
+    ];
   const detailItem = ui.detail ? doc.items.find((i) => i.id === ui.detail) : null;
   const ctx = { doc, ui, setUi, call, act: actions(call), toast, reload, pop, setPop, openPop, locate };
   return html`<${Ctx.Provider} value=${ctx}>
     <${Header} />
-    ${t.hero !== false ? html`<div class="container"><${Hero} theme=${t} /></div>` : null}
+    ${t.hero !== false && !byProject ? html`<div class="container"><${Hero} theme=${t} /></div>` : null}
     <main><div class="container">
-      ${t.showStats !== false ? html`<${Overview} />` : null}
-      <${AgentBlock} />
-      ${t.showRepeat !== false ? html`<${RepeatBlock} />` : null}
-      ${t.showCalendar !== false ? html`<${CalendarBlock} />` : null}
-      ${shownSections(doc, ui).map((s) => html`<${SectionBlock} key=${s.id} section=${s} />`)}
-      ${ui.editMode ? html`<${AddSection} />` : null}
-      ${t.showDone !== false ? html`<${DoneBlock} />` : null}
-      <${Goals} />
+      ${body}
     </div></main>
     ${t.showToc !== false ? html`<${Toc} />` : null}
     ${drawerOn ? html`<${Settings} shown=${drawerShown} />` : null}

@@ -45,7 +45,7 @@ struct SettingsView: View {
                     } label: {
                         Text("贴片层级")
                     }
-                    Text("桌面层在所有应用窗口之下，前台是全屏应用时会自动隐藏；悬浮层一直在最上面。")
+                    Text("桌面层在普通窗口下面，悬浮层在窗口上面。贴片所在的屏幕一进全屏，贴片就先让开。")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }

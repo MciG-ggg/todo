@@ -4,6 +4,7 @@ import { Md, AutoText, FormActions, useForm, onEnter } from "./ui.js";
 import { CalIcon, RepeatIcon, StatusIcon, AgentFrame } from "./icons.js";
 import { RepeatBadge, RepeatPill } from "./Repeat.js";
 import { PlaceChips } from "./Places.js";
+import { ProjectChips } from "./Project.js";
 import { repeatLabel, repeatState, agentActive } from "../lib/repeat.js";
 import { SHORT, OPEN, allCards, cardPath } from "../lib/model.js";
 import { dueInfo } from "../lib/due.js";
@@ -41,8 +42,9 @@ function Due({ item: i }) {
 
 // The small meta line
 export const PRIORITY_TEXT = { high: "高优先级", medium: "中优先级", low: "低优先级" };
-function metaOf(i) {
+function metaOf(i, extra = null) {
   const meta = [];
+  if (extra) meta.push(extra);
   if (i.priority) meta.push(html`<span class=${`pri ${i.priority}`}>${PRIORITY_TEXT[i.priority]}</span>`);
   if (i.due) meta.push(html`<${Due} item=${i} />`);
   // Synced from Canvas: link to the assignment page
@@ -61,7 +63,7 @@ function metaOf(i) {
 // the row folds and fades out, and the rows below move up.
 // enter, leave: when "done earlier" is expanded or collapsed, the row unfolds or folds (the value is its index, for
 // staggering; see useFold.js)
-export function ItemRow({ item: i, exiting = false, enter = null, leave = null }) {
+export function ItemRow({ item: i, exiting = false, enter = null, leave = null, extra = null, showProject = true }) {
   const { ui, setUi, act, setPop, openPop } = useBoard();
   const ref = useRef(null);
   const loc = ui.locate?.id === i.id ? ui.locate.n : 0;
@@ -73,7 +75,10 @@ export function ItemRow({ item: i, exiting = false, enter = null, leave = null }
   // The editor row carries data-id too: the card tracks order by data-id, so opening the editor is not an order change and
   // the rows below do not slide
   if (ui.editing === `i:${i.id}`) return html`<div class="item" data-id=${i.id}><div class="body"><${ItemForm} item=${i} /></div></div>`;
-  const meta = metaOf(i);
+  const meta = metaOf(i, extra);
+  // The project the item belongs to: a click goes to the project view, where the item sits with the rest of its project
+  if (showProject && i.project) meta.unshift(html`<button class="proj" title=${`在项目 ${i.project} 里`}
+    onClick=${() => setUi({ view: "projects", projectFocus: i.project })}>${i.project}</button>`);
   // Only the ✎ on the right opens the editor (opening it by clicking the title was too easy to do by accident); clicking
   // the title does nothing, so it can be selected and copied, and links in it work as usual
   const edit = () => { setPop(null); setUi({ editing: `i:${i.id}`, adding: null, locate: null }); };
@@ -108,14 +113,14 @@ export function ItemRow({ item: i, exiting = false, enter = null, leave = null }
 // dropped, and which card it is in. Saved only on Save (except repeat, which is saved as soon as it changes)
 export function ItemForm({ item: i }) {
   const { doc, act, setPop, openPop } = useBoard();
-  const { f, set, bind } = useForm({ title: i.title, note: i.note ?? "", due: i.due ?? "", where: i.agent?.where ?? "", anote: i.agent?.note ?? "", waitingOn: i.waitingOn ?? "", reason: i.reason ?? "", priority: i.priority ?? "", group: i.group });
+  const { f, set, bind } = useForm({ title: i.title, note: i.note ?? "", due: i.due ?? "", where: i.agent?.where ?? "", anote: i.agent?.note ?? "", waitingOn: i.waitingOn ?? "", reason: i.reason ?? "", priority: i.priority ?? "", group: i.group, project: i.project ?? "" });
   const box = useRef(null), first = useRef(null), dueRef = useRef(null);
   useEffect(() => {
     first.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
   }, []);
   const save = () => {
-    const p = { title: f.title.trim(), note: f.note.trim(), due: f.due.trim(), priority: f.priority, group: f.group };
+    const p = { title: f.title.trim(), note: f.note.trim(), due: f.due.trim(), priority: f.priority, group: f.group, project: f.project.trim() };
     if (i.status === "agent") p.agent = { where: f.where.trim(), note: f.anote.trim() };
     if (i.status === "waiting") p.waitingOn = f.waitingOn.trim();
     if (i.status === "dropped") p.reason = f.reason.trim();
@@ -152,6 +157,9 @@ export function ItemForm({ item: i }) {
     <select class="input" value=${f.group} onChange=${(e) => set("group", e.target.value)}>
       ${allCards(doc).map((g) => html`<option key=${g.id} value=${g.id}>${cardPath(doc, g)}</option>`)}
     </select>
+    <label>项目</label>
+    <input class="input" ...${bind("project")} onKeyDown=${enter} placeholder="项目（不填就没有）" />
+    <${ProjectChips} value=${f.project} onPick=${(name) => set("project", name)} />
     <${FormActions} onSave=${save} onDelete=${del} />
   </div>`;
 }

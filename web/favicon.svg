@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<!-- The board's mark: a dark tile with a light tick. The tile flips in dark mode, so the icon reads on both chrome themes. -->
+<style>
+  .tile { fill: #0b0b10; }
+  .tick { stroke: #fcfcfd; }
+  @media (prefers-color-scheme: dark) {
+    .tile { fill: #fcfcfd; }
+    .tick { stroke: #0b0b10; }
+  }
+</style>
+<rect class="tile" x="0" y="0" width="32" height="32" rx="7.5"/>
+<path class="tick" d="M8.2 16.6 13.5 21.9 24.4 9.8" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

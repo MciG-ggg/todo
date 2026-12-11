@@ -52,6 +52,19 @@ test("move up / down: with within=open, hidden done items are skipped", async ()
   assert.equal((await req("POST", "/api/items/c/move", { dir: "sideways" })).status, 400);
 });
 
+test("the project of an item can be set, renamed on every item, and taken away", async () => {
+  const { body } = await req("PATCH", "/api/items/a", { project: "顶会投稿" });
+  assert.equal(body.items.find((i) => i.id === "a").project, "顶会投稿");
+  const count = body.items.length;
+  const { body: b2 } = await req("PATCH", "/api/items/b", { project: "顶会投稿" });
+  assert.equal(b2.items.find((i) => i.id === "b").project, "顶会投稿");
+  const { body: b3 } = await req("PATCH", "/api/projects", { from: "顶会投稿", to: "投稿" });
+  assert.deepEqual(b3.items.filter((i) => i.project === "投稿").map((i) => i.id).sort(), ["a", "b"], "every item changes with it");
+  const { body: b4 } = await req("DELETE", "/api/projects", { name: "投稿" });
+  assert.equal(b4.items.filter((i) => i.project).length, 0, "no item has a project any more");
+  assert.equal(b4.items.length, count, "the items themselves are still there");
+});
+
 test("bad input returns 400: malformed JSON, unknown status, empty title", async () => {
   assert.equal((await req("PATCH", "/api/items/c", null, "{oops")).status, 400);
   assert.equal((await req("PATCH", "/api/items/c", { status: "maybe" })).status, 400);

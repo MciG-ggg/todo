@@ -12,24 +12,50 @@ struct DesktopBoardView: View {
             board(theme: theme)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .overlay {
-            if let menuItem = state.statusMenuItem {
-                StatusMenuLayer(item: menuItem, state: state) {
-                    state.closeStatusMenu()
-                }
+        .coordinateSpace(name: "board")
+        .overlayPreferenceValue(PillAnchorKey.self) { anchors in
+            boardMenu(anchors)
+                .animation(BoardMotion.quick, value: state.statusMenuItem?.id)
+        }
+    }
+
+    @ViewBuilder
+    private func boardMenu(_ anchors: [String: CGRect]) -> some View {
+        if let menuItem = state.statusMenuItem,
+           state.statusMenuSource == .boardPill || state.statusMenuSource == .boardAgent || state.statusMenuSource == .boardCalendar {
+            let token = PillAnchorKey.key(state.statusMenuSource, menuItem.id)
+            StatusMenuLayer(item: menuItem, state: state, anchor: anchors[token] ?? .zero) {
+                state.closeStatusMenu()
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
         }
     }
 
     private func board(theme: BoardTheme) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.compact ? 26 : 40) {
-                DesktopHeader(state: state)
-                ForEach(state.boardSections) { section in
-                    if theme.stacked {
-                        SectionStack(section: section, theme: theme, state: state)
-                    } else {
-                        SectionRow(section: section, theme: theme, state: state)
+                if state.showingProjects {
+                    ProjectsBlock(state: state, theme: theme)
+                } else {
+                    if theme.showsHero {
+                        HeroView(style: theme.heroStyle, mode: theme.mode, height: CGFloat(theme.heroHeight))
+                    }
+                    DesktopHeader(state: state)
+                    if theme.showsRepeat {
+                        CheckInBlock(state: state, theme: theme)
+                    }
+                    if theme.showsCalendar {
+                        CalendarBlock(state: state, theme: theme)
+                    }
+                    ForEach(state.boardSections) { section in
+                        if theme.stacked {
+                            SectionStack(section: section, theme: theme, state: state)
+                        } else {
+                            SectionRow(section: section, theme: theme, state: state)
+                        }
+                    }
+                    if theme.showsDone {
+                        RecentDoneBlock(state: state, theme: theme)
                     }
                 }
             }
@@ -38,7 +64,12 @@ struct DesktopBoardView: View {
             .frame(maxWidth: 1040, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .coordinateSpace(name: "board")
+        .coordinateSpace(name: "viewport")
+        .background(
+            GeometryReader { geometry in
+                Color.clear.preference(key: ViewportSizeKey.self, value: geometry.size)
+            }
+        )
     }
 }
 
@@ -60,6 +91,14 @@ struct DesktopTitleBar: View {
             Text(state.updatedLabel)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
+            Picker("", selection: $state.showingProjects) {
+                Text("看板").tag(false)
+                Text("项目").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 108)
+            .help("看板，或者按项目看")
             Button {
                 state.refresh()
             } label: {
@@ -150,6 +189,7 @@ struct CardView: View {
                     }
                 }
             }
+            AddItemRow(state: state, group: group.id)
         }
         .padding(theme.compact ? 13 : 18)
         .background(Color(nsColor: .controlBackgroundColor))

@@ -431,6 +431,44 @@ await api("PATCH", "/api/theme", { closedMode: "recent" });
   await reloadPage();
 }
 
+// 13c. The project view: the project on a row leads to the project; a project holds the items from every card, each row says
+//      which card it is in; renaming a project changes it on every item; a new item goes into the card that is picked
+{
+  const d0 = await doc();
+  const two = d0.items.filter((i) => i.status === "todo" && !i.repeat).slice(0, 2);
+  await api("PATCH", `/api/items/${two[0].id}`, { project: "测试项目" });
+  await api("PATCH", `/api/items/${two[1].id}`, { project: "测试项目" });
+  await reloadPage();
+  check("the board shows the project of an item", await ev(`[...document.querySelectorAll('main .items .item .m .proj')].some((e) => e.textContent === "测试项目")`));
+  await click(`[...document.querySelectorAll('main .items .item .m .proj')].find((e) => e.textContent === "测试项目")`); await sleep(400);
+  check("clicking the project opens the project view, with that project in it", await ev(`[...document.querySelectorAll('main section.block h2')].some((h) => h.textContent === "测试项目")`));
+  check("the project holds the items from every card, and every row says which card it is in", await ev(`(() => {
+    const b = document.getElementById("b-p-" + encodeURIComponent("测试项目"));
+    const rows = [...b.querySelectorAll(".items .item")];
+    return rows.length === 2 && rows.every((r) => r.querySelector(".where")?.textContent.startsWith("在 ")) })()`));
+  check("the board is not shown in the project view", !(await ev(`!!document.getElementById("b-overview")`)));
+  // Rename the project: every item changes with it
+  await click(`document.getElementById("b-p-" + encodeURIComponent("测试项目")).querySelector(".side .tool")`); await sleep(300);
+  check("the form for renaming the project opens", await ev(`!!document.querySelector('input[placeholder="项目名字"]')`));
+  await type(`document.querySelector('input[placeholder="项目名字"]')`, "改过的项目");
+  await click(`${btn(".card .form", "保存")}`); await sleep(500);
+  check("renaming the project changes it on every item", (await doc()).items.filter((i) => i.project === "改过的项目").length === 2);
+  check("the project view shows the new name", await ev(`[...document.querySelectorAll('main section.block h2')].some((h) => h.textContent === "改过的项目")`));
+  // Add an item in the project view: it goes into the card that is picked, with the project on it
+  const projSel = `[id="b-p-${encodeURIComponent("改过的项目")}"]`;
+  const projEl = `document.querySelector(${JSON.stringify(projSel)})`;
+  const card = await ev(`${projEl}.querySelector('.addrow select').value`);
+  await type(`${projEl}.querySelector('.addrow input')`, "项目里新加的一条");
+  await click(`${btn(projSel, "添加")}`); await sleep(600);
+  const added = (await doc()).items.find((i) => i.title === "项目里新加的一条");
+  check("the new item is in the picked card, in the project", added?.group === card && added?.project === "改过的项目", JSON.stringify({ card, added: added?.group }));
+  await click(`[...document.querySelectorAll('.viewseg button')].find((b) => b.textContent === "看板")`); await sleep(400);
+  check("back on the board", await ev(`!!document.getElementById("b-overview")`));
+  // The items stay in their cards: the project is only a name on them
+  const back = await doc();
+  check("the items stay in their cards", two.every((i) => back.items.find((x) => x.id === i.id).group === i.group));
+}
+
 // 14. Phone (390×844, touch): nothing sticks out sideways; a one-line header bar; status pills show only the icon; popups rise
 //     from the bottom and lock the page behind them, and tapping the mask closes them without hitting what is underneath;
 //     agent cards have the checked, done and ⋯ buttons, with edit inside ⋯; the month calendar lists the month's items below it;

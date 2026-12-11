@@ -179,6 +179,11 @@
   .item .m .pri.high { background: hsl(var(--foreground)); color: hsl(var(--background)); }
   .item .m .pri.medium { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
   .item .m .pri.low { border: 1px solid hsl(var(--border)); }
+  /* The project of an item: a chip that opens the project view. In the project view, the card the item is in */
+  .item .m .proj { border: 1px solid hsl(var(--border)); border-radius: 5px; padding: 0 6px; background: transparent; color: inherit;
+    font-size: 12px; line-height: 1.7; cursor: pointer; }
+  @media (hover: hover) { .item .m .proj:hover { color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / .35); } }
+  .item .m .where { border: 1px solid hsl(var(--border)); border-radius: 5px; padding: 0 6px; }
   .none { color: hsl(var(--faint)); font-size: 14px; padding: 10px 0 2px; }
   /* The "N more done earlier" row in a card: a line of faint text like "+ Add" that expands and collapses the items done earlier */
   .closed-more { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 10px 0 0; color: hsl(var(--faint));
@@ -257,6 +262,12 @@
   .addcard { border: 1px dashed hsl(var(--border)); background: transparent; border-radius: var(--radius); padding: 12px; text-align: center; color: hsl(var(--faint)); cursor: pointer; }
   @media (hover: hover) { .addcard:hover { color: hsl(var(--foreground)); border-color: hsl(var(--foreground) / .4); } }
   .addblock { margin-top: var(--blockgap); }
+  /* Adding an item in the project view: the title, the card it goes into, the button */
+  .addrow { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+  .addrow .input { flex: 1 1 auto; min-width: 0; }
+  .addrow select.input { flex: 0 1 190px; }
+  .addrow .btn { flex: 0 0 auto; white-space: nowrap; }
+  @media (max-width: 640px) { .addrow { flex-wrap: wrap; } .addrow select.input { flex: 1 1 100%; } }
   .input { width: 100%; border: 1px solid hsl(var(--border)); background: hsl(var(--background)); color: hsl(var(--foreground));
     border-radius: 8px; padding: 8px 11px; font-size: 14.5px; outline: none; }
   .input:focus { border-color: hsl(var(--foreground) / .6); }

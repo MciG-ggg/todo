@@ -15,6 +15,9 @@ export const THEME = {
 };
 
 // Done items: [title, days since done], in order of completion within each card
+// The project of an item: a name on the item, so a project can hold items from several cards (the paper's experiments are
+// in another card than the paper itself)
+const PROJECT = { "g-paper": "顶会投稿", "g-code": "顶会投稿", "g-read": "读论文", "g-course": "课程作业", "g-blog": "博客" };
 const DONE = {
   "g-paper": [["定下故事线和三条贡献", 40], ["把评测脚本统一成一份", 33], ["跑通 baseline，对上原论文的数", 26], ["整理数据集的统计表", 19],
     ["主实验跑完三个随机种子", 12], ["画训练曲线的对比图", 6], ["摘要初稿", 3], ["写完实验设置那一节", 0]],
@@ -70,7 +73,7 @@ export function sampleDoc(now = new Date()) {
   const items = [];
   let n = 0;
   const add = (group, title, status, { created = 5 * D, note = "", ...rest } = {}) =>
-    items.push({ id: `t${String(++n).padStart(2, "0")}`, group, title, status, note, createdAt: ago(created), updatedAt: ago(Math.min(created, 2 * H)), ...rest });
+    items.push({ id: `t${String(++n).padStart(2, "0")}`, group, title, status, note, project: PROJECT[group], createdAt: ago(created), updatedAt: ago(Math.min(created, 2 * H)), ...rest });
   const agent = (where, sinceMs, seenMs, note = "") => ({ where, note, since: ago(sinceMs), lastSeen: ago(seenMs) });
 
   // Research
@@ -114,7 +117,7 @@ export function sampleDoc(now = new Date()) {
   for (const [group, list] of Object.entries(DONE)) {
     for (const [title, back] of list) {
       const at = doneAt(back, k++);
-      items.push({ id: `t${String(++n).padStart(2, "0")}`, group, title, status: "done", note: "", createdAt: iso(Date.parse(at) - (2 + (k % 6)) * D), updatedAt: at, doneAt: at });
+      items.push({ id: `t${String(++n).padStart(2, "0")}`, group, title, status: "done", note: "", project: PROJECT[group], createdAt: iso(Date.parse(at) - (2 + (k % 6)) * D), updatedAt: at, doneAt: at });
     }
   }
   // Dropped items get a time as well

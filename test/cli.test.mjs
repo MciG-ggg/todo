@@ -116,3 +116,21 @@ test("人读输出包含标题和卡片名，并且没有 ANSI 颜色码", async
   assert.match(r.out, /工程/);
   assert.doesNotMatch(r.out, /\x1b\[/);
 });
+
+test("project：set 给条目挂上项目，list --project 只留下这个项目，projects 列出项目", async () => {
+  const j = asJson(await run(["set", "a", "--project", "看板", "--json"]));
+  assert.equal(j.items[0].project, "看板");
+  asJson(await run(["set", "b", "--project", "看板", "--json"]));
+  const list = asJson(await run(["list", "--project", "看板", "--json"]));
+  assert.deepEqual(list.items.map((i) => i.id).sort(), ["a", "b"]);
+  const all = asJson(await run(["list", "--json"]));
+  assert.ok(all.items.some((i) => i.project === "看板"), "the item says which project it is in");
+  const p = asJson(await run(["projects", "--json"]));
+  assert.equal(p.projects.length, 1);
+  assert.equal(p.projects[0].name, "看板");
+  assert.equal(p.projects[0].open, 2);
+  assert.deepEqual(p.projects[0].items.map((i) => i.id).sort(), ["a", "b"]);
+  const h = await run(["projects", "--no-color"]);
+  assert.equal(h.code, 0, h.err);
+  assert.match(h.out, /看板/);
+});

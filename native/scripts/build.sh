@@ -13,6 +13,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TodoDesk" "$APP/Contents/MacOS/TodoDesk"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 
+# The header animation is the web page's own canvas code. It is copied in so the window can draw it without logging in.
+mkdir -p "$APP/Contents/Resources/hero"
+cp -R "$ROOT/../web/lib/heroes" "$APP/Contents/Resources/hero/heroes"
+cp -R "$ROOT/../web/fonts" "$APP/Contents/Resources/hero/fonts"
+
 ICONSET="$ROOT/.build/AppIcon.iconset"
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"

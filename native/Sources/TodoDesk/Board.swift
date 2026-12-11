@@ -7,7 +7,15 @@ struct Board: Decodable {
     var sections: [BoardSection]
     var groups: [BoardGroup]
     var items: [BoardItem]
+    var places: [BoardPlace]?
     var theme: BoardTheme.ThemeFields?
+}
+
+struct BoardPlace: Decodable {
+    var name: String
+    var lastUsed: String?
+    var uses: Int?
+    var addedAt: String?
 }
 
 struct BoardSection: Decodable, Identifiable {
@@ -34,6 +42,7 @@ struct BoardItem: Decodable, Identifiable {
     var title: String
     var status: String
     var priority: String?
+    var project: String?
     var due: String?
     var note: String?
     var order: Int?
@@ -45,12 +54,22 @@ struct BoardItem: Decodable, Identifiable {
     var agent: BoardAgent?
     var repeatRule: BoardRepeat?
     var doneDates: [String]?
+    var comments: [BoardComment]?
 
     enum CodingKeys: String, CodingKey {
         case id, group, title, status, priority, due, note, order
-        case createdAt, updatedAt, doneAt, waitingOn, reason, agent, doneDates
+        case project
+        case createdAt, updatedAt, doneAt, waitingOn, reason, agent, doneDates, comments
         case repeatRule = "repeat"
     }
+}
+
+struct BoardComment: Decodable, Identifiable {
+    var ts: String
+    var actor: String
+    var text: String
+
+    var id: String { "\(ts)-\(actor)-\(text)" }
 }
 
 struct BoardAgent: Decodable {
@@ -126,6 +145,16 @@ struct DisplayGroup: Identifiable {
     var openCount: Int
 }
 
+/// A project: the items that carry its name, from every card.
+struct DisplayProject: Identifiable {
+    var id: String
+    var name: String
+    var items: [BoardItem]
+    var openCount: Int
+    /// When the project changed last; projects with more work come first, then the ones that moved last.
+    var lastChange: String
+}
+
 enum BoardLogic {
     static let openStatuses: Set<String> = ["todo", "doing", "agent", "waiting"]
     static let statusOrder = ["todo", "doing", "agent", "waiting", "done", "dropped"]
@@ -148,6 +177,12 @@ enum BoardLogic {
         case "dropped": return "不做了"
         default: return status
         }
+    }
+
+    /// A line is drawn across the title only when an open item is done or dropped.
+    /// A check-in does not change the status, and reopening takes the line off.
+    static func shouldStrike(from: String, to: String) -> Bool {
+        openStatuses.contains(from) && !openStatuses.contains(to)
     }
 
     /// The short names the web page shows on the pill (web/lib/model.js SHORT).
@@ -173,6 +208,152 @@ enum BoardLogic {
         case "dropped": return "xmark"
         default: return "circle"
         }
+    }
+
+    /// Recently used places first, then the most used, then the name. Same order as web/lib/places.js.
+    static func placesByRecency(_ board: Board) -> [BoardPlace] {
+        (board.places ?? []).sorted { left, right in
+            let leftWhen = left.lastUsed ?? left.addedAt ?? ""
+            let rightWhen = right.lastUsed ?? right.addedAt ?? ""
+            if leftWhen != rightWhen { return leftWhen > rightWhen }
+            if (left.uses ?? 0) != (right.uses ?? 0) { return (left.uses ?? 0) > (right.uses ?? 0) }
+            return left.name < right.name
+        }
+    }
+
+    /// The places offered while handing an item to an agent. A typed fragment filters them.
+    static func placeOptions(_ board: Board, typed: String = "", limit: Int = 6) -> [String] {
+        let names = placesByRecency(board).map(\.name)
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched: [String]
+        if query.isEmpty || names.contains(query) {
+            matched = names
+        } else {
+            matched = names.filter { $0.localizedCaseInsensitiveContains(query) }
+        }
+        return Array(matched.prefix(limit))
+    }
+
+    /// The project of an item, if it has one. The project is only a name on the item: it stays in its card.
+    static func projectName(_ item: BoardItem) -> String? {
+        let name = (item.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
+    /// The projects as the project view shows them: the ones with the most unfinished work first, then the ones that
+    /// changed last, then by name. The items of a project come from every card: the open ones first (priority, then the
+    /// nearest deadline, then the most recent change), the closed ones after, newest first.
+    static func projectViews(in board: Board, theme: BoardTheme, now: Date = Date(), hold: Set<String> = []) -> [DisplayProject] {
+        var grouped: [String: [BoardItem]] = [:]
+        for item in board.items {
+            guard let name = projectName(item) else { continue }
+            grouped[name, default: []].append(item)
+        }
+        return grouped.map { name, items in
+            let shown = projectItems(items, theme: theme, now: now, hold: hold)
+            return DisplayProject(
+                id: name,
+                name: name,
+                items: shown,
+                openCount: shown.filter { openStatuses.contains($0.status) || hold.contains($0.id) }.count,
+                lastChange: items.map(changedAt).max() ?? ""
+            )
+        }
+        .sorted {
+            if $0.openCount != $1.openCount { return $0.openCount > $1.openCount }
+            if $0.lastChange != $1.lastChange { return $0.lastChange > $1.lastChange }
+            return $0.name < $1.name
+        }
+    }
+
+    /// The items of a project, in the order the project view shows them: the open ones first (priority, then the nearest
+    /// deadline, then the most recent change), the closed ones after, newest first.
+    static func projectItems(_ items: [BoardItem], theme: BoardTheme, now: Date = Date(), hold: Set<String> = []) -> [BoardItem] {
+        let open = items
+            .filter { openStatuses.contains($0.status) || hold.contains($0.id) }
+            .sorted {
+                let left = priorityRank[$0.priority ?? ""] ?? 3
+                let right = priorityRank[$1.priority ?? ""] ?? 3
+                if left != right { return left < right }
+                let leftDue = deadline($0, now: now)
+                let rightDue = deadline($1, now: now)
+                if leftDue != rightDue { return leftDue < rightDue }
+                return changedAt($0) > changedAt($1)
+            }
+        let closed = visibleClosed(items, theme: theme, now: now).filter { !hold.contains($0.id) }
+        return open + closed
+    }
+
+    /// The project names in the order the project view shows them.
+    static func projectNames(in board: Board) -> [String] {
+        projectViews(in: board, theme: BoardTheme()).map(\.name)
+    }
+
+    /// The project names offered while picking one: a typed fragment filters them.
+    static func projectOptions(in board: Board, typed: String = "", limit: Int = 6) -> [String] {
+        let names = projectNames(in: board)
+        let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched: [String]
+        if query.isEmpty || names.contains(query) {
+            matched = names
+        } else {
+            matched = names.filter { $0.localizedCaseInsensitiveContains(query) }
+        }
+        return Array(matched.prefix(limit))
+    }
+
+    /// What a card is called: the section's name when the card stands for it, otherwise the card's own name.
+    static func cardLabel(in board: Board, group: String) -> String? {
+        guard let card = board.groups.first(where: { $0.id == group }) else { return nil }
+        let section = board.sections.first { $0.id == card.section }
+        if card.plain == true || card.title == section?.title { return section?.title }
+        return card.title
+    }
+
+    /// Where an item can be put: "section · card", or just the section when the card stands for it.
+    /// Hidden sections are left out, the same way the board leaves them out.
+    static func cardChoices(in board: Board) -> [(id: String, title: String)] {
+        sortedSections(board).flatMap { section in
+            groups(in: board, section: section.id).map { group in
+                let stands = group.plain == true || group.title == section.title
+                let title = stands ? section.title : "\(section.title) · \(group.title)"
+                return (group.id, title)
+            }
+        }
+    }
+
+    /// The card a new item lands on when it is not added from a particular card.
+    /// The today list prefers a card in a section called 今天 or 今日, because that is what the list shows.
+    static func defaultAddGroup(in board: Board, preferToday: Bool) -> String? {
+        if preferToday {
+            let today = sortedSections(board).first {
+                $0.title.contains("今天") || $0.title.contains("今日")
+            }
+            if let today, let group = groups(in: board, section: today.id).first {
+                return group.id
+            }
+        }
+        return cardChoices(in: board).first?.id
+    }
+
+    /// The card a new item in a project lands on: the card of the item that changed last, if that card is still there.
+    static func recentGroup(among items: [BoardItem], in board: Board) -> String? {
+        let known = Set(cardChoices(in: board).map(\.id))
+        let recent = items
+            .filter { known.contains($0.group) }
+            .max { ($0.updatedAt ?? "") < ($1.updatedAt ?? "") }
+        return recent?.group ?? cardChoices(in: board).first?.id
+    }
+
+    /// When an item last changed.
+    private static func changedAt(_ item: BoardItem) -> String {
+        item.updatedAt ?? ""
+    }
+
+    /// When an item is due; an item without a deadline goes last.
+    private static func deadline(_ item: BoardItem, now: Date) -> TimeInterval {
+        guard let due = dueInfo(item.due, now: now) else { return .greatestFiniteMagnitude }
+        return due.date.timeIntervalSince1970
     }
 
     static func sortedSections(_ board: Board) -> [BoardSection] {
@@ -221,10 +402,11 @@ enum BoardLogic {
 
     /// The items a card shows, the way the web page shows them: open items first (priority, then order),
     /// then the closed ones the board still keeps (theme.closedMode: none / recent / all).
-    static func cardItems(in board: Board, group: String, theme: BoardTheme, now: Date = Date()) -> [BoardItem] {
+    /// `hold` keeps an item that just closed in its old place until the line across the title has finished.
+    static func cardItems(in board: Board, group: String, theme: BoardTheme, now: Date = Date(), hold: Set<String> = []) -> [BoardItem] {
         let all = items(in: board, group: group)
-        let open = all.filter { openStatuses.contains($0.status) }
-        let closed = visibleClosed(all, theme: theme, now: now)
+        let open = all.filter { openStatuses.contains($0.status) || hold.contains($0.id) }
+        let closed = visibleClosed(all, theme: theme, now: now).filter { !hold.contains($0.id) }
         return open + closed
     }
 
@@ -253,6 +435,8 @@ enum BoardLogic {
         return 0
     }
 
+    /// Open items for the "today" list. A recurring check-in is not one of them, even when it
+    /// lives in a section called 今天, is marked doing, or still has a missed day.
     static func todayItems(_ board: Board, now: Date = Date()) -> [BoardItem] {
         let todaySectionIDs = Set(
             sortedSections(board)
@@ -262,20 +446,99 @@ enum BoardLogic {
         let sectionOfGroup = Dictionary(uniqueKeysWithValues: board.groups.map { ($0.id, $0.section) })
         return board.items.filter { item in
             guard openStatuses.contains(item.status) else { return false }
+            if let days = item.repeatRule?.days, !days.isEmpty { return false }
             if item.status == "doing" { return true }
-            let repeatState = repeatState(item, now: now)
-            // A check-in done for today leaves the "today" view even when older days are still missed;
-            // the debt stays visible in the all view and on the web.
-            if repeatState?.doneToday == true { return false }
             if let section = sectionOfGroup[item.group], todaySectionIDs.contains(section) { return true }
             if let due = dueInfo(item.due, now: now), due.days <= 0 { return true }
-            if let repeatState {
-                if repeatState.scheduled { return true }
-                if !repeatState.missed.isEmpty { return true }
-            }
             if item.status == "agent" && agentActive(item, now: now) { return true }
             return false
         }
+    }
+
+    /// Finished today: marked done today, or a recurring item checked in for today.
+    static func finishedToday(_ board: Board, now: Date = Date()) -> [BoardItem] {
+        let today = ymd(now)
+        return board.items.filter { item in
+            if item.status == "done" {
+                let stamp = closedAt(item)
+                guard stamp > 0 else { return false }
+                return ymd(Date(timeIntervalSince1970: stamp)) == today
+            }
+            return repeatState(item, now: now)?.doneToday == true
+        }
+    }
+
+    /// Seven days, Monday first. offset 0 is this week.
+    static func week(offset: Int, now: Date = Date()) -> [Date] {
+        let start = calendar.startOfDay(for: now)
+        let weekday = calendar.component(.weekday, from: start)
+        let back = (weekday + 5) % 7
+        let monday = calendar.date(byAdding: .day, value: -back + offset * 7, to: start) ?? start
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: monday) }
+    }
+
+    /// One cell of the check-in table. Same states as web/lib/repeat.js dayState.
+    static func dayState(_ item: BoardItem, on date: Date, now: Date = Date()) -> String {
+        guard repeatState(item, now: now) != nil, let rule = item.repeatRule else { return "rest" }
+        let day = calendar.startOfDay(for: date)
+        if !rule.days.contains(jscalendarWeekday(day)) { return "rest" }
+        let key = ymd(day)
+        if (item.doneDates ?? []).contains(key) { return "done" }
+        if let start = startedOn(item), key < start { return "before" }
+        if key > stateKey(item, now: now) { return "future" }
+        if key < stateKey(item, now: now) { return "missed" }
+        return "today"
+    }
+
+    /// The recurring item's "today", which can still be yesterday before its refresh time.
+    static func stateKey(_ item: BoardItem, now: Date = Date()) -> String {
+        guard let rule = item.repeatRule else { return ymd(now) }
+        return ymd(repeatDay(rule, now: now))
+    }
+
+    /// What a card is called next to a done item: the section name when the card stands for it.
+    static func cardLabel(_ board: Board, groupID: String) -> String {
+        guard let group = board.groups.first(where: { $0.id == groupID }) else { return "" }
+        let section = board.sections.first { $0.id == group.section }
+        if group.plain == true || group.title == section?.title {
+            return section?.title ?? group.title
+        }
+        return group.title
+    }
+
+    /// Done items of the last `span` days, newest day first. Check-ins are not included.
+    static func recentDone(_ board: Board, span: Int, now: Date = Date(), except: Set<String> = []) -> (days: [(key: String, label: String, items: [BoardItem])], hasMore: Bool) {
+        let done = board.items.filter { $0.status == "done" && !except.contains($0.id) && closedAt($0) > 0 }
+        let start = calendar.startOfDay(for: now)
+        var days: [(key: String, label: String, items: [BoardItem])] = []
+        for back in 0..<max(span, 1) {
+            guard let day = calendar.date(byAdding: .day, value: -back, to: start) else { continue }
+            let key = ymd(day)
+            let items = done
+                .filter { ymd(Date(timeIntervalSince1970: closedAt($0))) == key }
+                .sorted { closedAt($0) > closedAt($1) }
+            guard !items.isEmpty else { continue }
+            days.append((key, dayLabel(day, back: back), items))
+        }
+        let earliest = calendar.date(byAdding: .day, value: -(max(span, 1) - 1), to: start) ?? start
+        let hasMore = done.contains { closedAt($0) < earliest.timeIntervalSince1970 }
+        return (days, hasMore)
+    }
+
+    static func dayLabel(_ date: Date, back: Int) -> String {
+        if back == 0 { return "今天" }
+        if back == 1 { return "昨天" }
+        let parts = calendar.dateComponents([.month, .day, .weekday], from: date)
+        let names = ["日", "一", "二", "三", "四", "五", "六"]
+        let weekday = names[max(0, min(6, (parts.weekday ?? 1) - 1))]
+        return "\(parts.month ?? 0)月\(parts.day ?? 0)日 周\(weekday)"
+    }
+
+    static func clock(_ item: BoardItem) -> String {
+        let stamp = closedAt(item)
+        guard stamp > 0 else { return "" }
+        let parts = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: stamp))
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
     static func agentActive(_ item: BoardItem, now: Date = Date()) -> Bool {

@@ -6,6 +6,7 @@
 import { addItem, updateItem, deleteItem, checkItem, moveItem, addComment } from "./items.mjs";
 import { addGroup, updateGroup, deleteGroup, moveGroup, addSection, updateSection, deleteSection, moveSection, patchTheme, patchSettings, patchExtras } from "./board.mjs";
 import { addPlace, renamePlace, deletePlace } from "./places.mjs";
+import { renameProject, clearProject } from "./projects.mjs";
 
 export const EDITS = {
   // Items
@@ -29,6 +30,9 @@ export const EDITS = {
   "POST /api/places": (d, b) => addPlace(d, b.name),
   "PATCH /api/places": (d, b) => renamePlace(d, b.from, b.to),
   "DELETE /api/places": (d, b) => deletePlace(d, b.name),
+  // Projects: the name on an item. Renaming one changes it on every item that has it
+  "PATCH /api/projects": (d, b) => renameProject(d, b.from, b.to),
+  "DELETE /api/projects": (d, b) => clearProject(d, b.name),
   // Appearance, settings, yearly goals
   "PATCH /api/theme": (d, b) => patchTheme(d, b),
   "PATCH /api/settings": (d, b) => patchSettings(d, b),

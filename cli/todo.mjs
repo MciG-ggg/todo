@@ -7,6 +7,7 @@ import * as L from "../lib.mjs";
 import { dueInfo } from "../web/lib/due.js";
 import { ago, dur, hoursSince } from "../web/lib/time.js";
 import { cardName } from "../web/lib/model.js";
+import { projectsOf } from "../web/lib/projects.js";
 
 const DEFAULT_URL = "http://127.0.0.1:4404";
 const DEFAULT_ACTOR = "assistant";
@@ -14,7 +15,7 @@ const PRIORITY_LABEL = { high: "高", medium: "中", low: "低" };
 
 const GLOBAL_OPTIONS = new Set(["json", "actor", "url", "password-file", "no-color", "help"]);
 const BOOLEAN_OPTIONS = new Set(["json", "no-color", "all", "full", "seen", "help"]);
-const VALUE_OPTIONS = new Set(["actor", "url", "password-file", "where", "group", "section", "status", "priority", "due", "note", "title", "date"]);
+const VALUE_OPTIONS = new Set(["actor", "url", "password-file", "where", "group", "section", "status", "priority", "due", "note", "title", "date", "project"]);
 
 const HELP = `todo — 看板的命令行前端
 
@@ -29,6 +30,7 @@ const HELP = `todo — 看板的命令行前端
   get <id或标题片段>             单条详情，备注全文
   groups                         卡片列表：id、标题、分区、未完成条目数
   sections                       分区列表
+  projects                       项目列表：名字、未完成条目数
   add <标题> --group <卡片>      加条目
   set <id>                       改条目
   done <id>                      标记做完
@@ -39,13 +41,14 @@ const HELP = `todo — 看板的命令行前端
 
 list 的筛选：
   --group <id或标题片段>         --section <id或标题片段>
+  --project <项目名>             只要这个项目的条目
   --status <状态>                --priority high|medium|low
   --due before:YYYY-MM-DD|overdue
   --all                          含已做完和不做的
   --full                         备注全文
 
-add 的选项：--note --due --priority --status --where
-set 的选项：--status --title --note --due --priority --group --seen
+add 的选项：--note --due --priority --status --where --project
+set 的选项：--status --title --note --due --priority --group --seen --project
 
 全局选项：
   --json                         只输出一个 JSON 对象
@@ -70,6 +73,7 @@ set 的选项：--status --title --note --due --priority --group --seen
   todo list --group 在飞
   todo get tmw3jptu737z
   todo add "看 PR" --group 工程 --due 2026-11-20 --priority high
+  todo list --project nanovllm-omni
   todo done tmw3jptu737z --actor claude`;
 
 // 输出的颜色只在终端里开；管道和 --no-color 都保持纯文本
@@ -127,6 +131,7 @@ function viewOf(doc, it) {
     statusLabel: L.LABEL[it.status] ?? it.status,
     group: it.group,
     groupTitle: g ? cardName(doc, g) : it.group,
+    project: it.project ?? "",
     section: g?.section ?? "",
     sectionTitle: s?.title ?? "",
     priority: it.priority ?? null,
@@ -183,6 +188,7 @@ function dueText(v) {
 
 function lineOf(v, full = false) {
   const bits = [`${L.ICON[v.status] ?? ""} [${v.id}] ${v.title}`, v.groupTitle];
+  if (v.project) bits.push(`项目 ${v.project}`);
   if (v.due) bits.push(`截止 ${dueText(v)}`);
   if (v.priority) bits.push(`优先 ${PRIORITY_LABEL[v.priority] ?? v.priority}`);
   let line = bits.filter(Boolean).join(" · ");
@@ -221,6 +227,7 @@ function printDetail(v) {
   out(`${L.ICON[v.status] ?? ""} [${v.id}] ${v.title}`);
   out(`状态：${v.statusLabel}（${v.status}）`);
   out(`卡片：${v.sectionTitle}${v.groupTitle !== v.sectionTitle ? ` · ${v.groupTitle}` : ""}（${v.group}）`);
+  if (v.project) out(`项目：${v.project}`);
   if (v.due) out(`截止：${v.due}${v.dueRel ? `（${v.dueRel}）` : ""}`);
   if (v.priority) out(`优先级：${PRIORITY_LABEL[v.priority] ?? v.priority}（${v.priority}）`);
   if (v.repeatLabel) {
@@ -344,7 +351,7 @@ const COMMANDS = {
   },
 
   list: {
-    options: ["group", "section", "status", "priority", "due", "all", "full"],
+    options: ["group", "section", "status", "priority", "due", "project", "all", "full"],
     run: async ({ client, opts }) => {
       const doc = await client.getDoc();
       const due = opts.due === undefined ? null : dueFilter(opts.due);
@@ -360,9 +367,11 @@ const COMMANDS = {
       }
       needStatus(opts.status);
       needPriority(opts.priority);
+      const project = opts.project?.trim().toLowerCase();
       const items = allViews(doc).filter((v) => (opts.all || L.OPEN.includes(v.status))
         && (!group || v.group === group.id)
         && (!section || v.section === section.id)
+        && (!project || v.project.toLowerCase().includes(project))
         && (opts.status === undefined || v.status === opts.status)
         && (opts.priority === undefined || v.priority === opts.priority)
         && (!due || due(v)));
@@ -431,8 +440,36 @@ const COMMANDS = {
     },
   },
 
+  projects: {
+    options: [],
+    run: async ({ client }) => {
+      const doc = await client.getDoc();
+      const list = projectsOf(doc);
+      return {
+        doc, items: [],
+        projects: list.map((p) => ({
+          name: p.name,
+          open: p.open,
+          total: p.items.length,
+          updatedAt: p.updatedAt,
+          items: p.items.map((i) => ({ id: i.id, title: i.title, status: i.status, group: i.group })),
+        })),
+        human: () => {
+          if (!list.length) { out("还没有项目（用 todo set <id> --project <名字> 给条目挂上项目）。"); return; }
+          for (const p of list) {
+            out(bold(`## ${p.name}`) + dim(`（${p.open} 条未完成 / 共 ${p.items.length} 条）`));
+            for (const i of p.items) {
+              const g = doc.groups.find((x) => x.id === i.group);
+              out(`  ${L.ICON[i.status] ?? ""} [${i.id}] ${i.title} · ${g ? cardName(doc, g) : i.group}`);
+            }
+          }
+        },
+      };
+    },
+  },
+
   add: {
-    options: ["group", "note", "due", "priority", "status", "where"],
+    options: ["group", "note", "due", "priority", "status", "where", "project"],
     run: async ({ client, opts, pos }) => {
       const title = pos.join(" ").trim();
       if (!title) throw new Error(`add 需要标题：todo add "标题" --group <卡片>`);
@@ -450,6 +487,7 @@ const COMMANDS = {
         status: opts.status,
         due: opts.due,
         priority: opts.priority,
+        project: opts.project,
         agent: opts.where !== undefined ? { where: opts.where } : undefined,
       }));
       const it = doc.items.find((i) => !before.has(i.id));
@@ -460,11 +498,11 @@ const COMMANDS = {
   },
 
   set: {
-    options: ["status", "title", "note", "due", "priority", "group", "seen"],
+    options: ["status", "title", "note", "due", "priority", "group", "seen", "project"],
     run: async ({ client, opts, pos }) => {
       if (pos.length !== 1) throw new Error("set 需要一条：id 或标题片段");
-      const changed = ["status", "title", "note", "due", "priority", "group", "seen"].filter((k) => opts[k] !== undefined);
-      if (!changed.length) throw new Error("set 至少要给一项：--status --title --note --due --priority --group --seen");
+      const changed = ["status", "title", "note", "due", "priority", "group", "seen", "project"].filter((k) => opts[k] !== undefined);
+      if (!changed.length) throw new Error("set 至少要给一项：--status --title --note --due --priority --group --seen --project");
       needStatus(opts.status);
       needPriority(opts.priority);
       const doc0 = await client.getDoc();
@@ -478,6 +516,7 @@ const COMMANDS = {
         priority: opts.priority,
         group: opts.group,
         seen: opts.seen,
+        project: opts.project,
       });
       const { doc, it: after } = await refetch(client, it.id);
       const v = viewOf(doc, after);
@@ -613,6 +652,7 @@ async function main() {
         items: result.items ?? [],
         sections: sectionTree(result.doc),
         warnings: result.warnings ?? [],
+        ...(result.projects ? { projects: result.projects } : {}),
       }));
     } else {
       result.human();

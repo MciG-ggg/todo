@@ -78,8 +78,8 @@ export function doneToCheckIn(item) {
   delete item.doneAt;
 }
 
-/** Changes an item's status and fields. patch may hold status, title, note, due, group, repeat, priority, agent (an object,
- *  merged in), waitingOn, reason and seen (true sets "last checked" to now).
+/** Changes an item's status and fields. patch may hold status, title, note, due, group, project, repeat, priority, agent
+ *  (an object, merged in), waitingOn, reason and seen (true sets "last checked" to now).
  *  Given doc, handing the item off to an agent (or changing where it runs) also records the place. Returns { field: [old, new] } */
 export function applyPatch(item, patch, doc) {
   const changes = {};
@@ -113,6 +113,17 @@ export function applyPatch(item, patch, doc) {
     if (!doc) throw new Error("挪分组要传 doc");
     const moved = moveToGroup(doc, item, patch.group);
     if (moved) changes.group = moved;
+  }
+  // Project: the name of the project the item belongs to; an empty string or null removes it
+  if (patch.project !== undefined) {
+    const name = String(patch.project ?? "").trim();
+    if (!name) {
+      if (item.project) changes.project = [item.project, null];
+      delete item.project;
+    } else if (name !== item.project) {
+      changes.project = [item.project ?? null, name];
+      item.project = name;
+    }
   }
   if (patch.repeat !== undefined) {
     const r = normalizeRepeat(patch.repeat);
@@ -173,14 +184,14 @@ export function rememberDismissed(doc, items) {
 
 /** Adds an item: group is a card id or part of a card title, and the item goes last in that card. Status, due date, agent
  *  hand-off and the rest go through applyPatch */
-export function addItem(doc, { group, title, note = "", status, due, agent, waitingOn, reason, repeat, priority } = {}) {
+export function addItem(doc, { group, title, note = "", status, due, agent, waitingOn, reason, repeat, priority, project } = {}) {
   const g = findGroup(doc, group);
   if (!g) throw invalid(`没有这个分组：${group}`);
   if (!String(title ?? "").trim()) throw invalid("要有标题");
   const t = nowIso();
   const item = { id: newId(), group: g.id, title: String(title).trim(), status: "todo", note, order: nextOrder(itemsOf(doc, g.id)), createdAt: t, updatedAt: t };
   doc.items.push(item);
-  applyPatch(item, { due, repeat, priority, status: status && status !== "todo" ? status : undefined, agent, waitingOn, reason }, doc);
+  applyPatch(item, { due, repeat, priority, project, status: status && status !== "todo" ? status : undefined, agent, waitingOn, reason }, doc);
   return { op: "add", id: item.id, title: item.title, group: item.group, status: item.status };
 }
 

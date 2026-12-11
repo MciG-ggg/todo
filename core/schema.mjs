@@ -69,6 +69,9 @@ export function normalize(doc) {
     perGroup[it.group] = (perGroup[it.group] ?? 0) + 1;
     it.order ??= perGroup[it.group] * 10;
     it.comments ??= [];
+    // The project of an item is a name; an empty one means the item has no project, so the field is left out
+    it.project = typeof it.project === "string" ? it.project.trim() : "";
+    if (!it.project) delete it.project;
     if (it.agent && !Object.keys(it.agent).length) delete it.agent;
     if (it.doneDates && !it.doneDates.length) delete it.doneDates;
   }

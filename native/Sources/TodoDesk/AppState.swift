@@ -16,6 +16,20 @@ enum BoardFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the "今天" control is listing. Clicking it again switches from one to the other.
+enum TodayView: String {
+    case open
+    case done
+}
+
+/// The short list's filter. It is its own object so changing it redraws only that list,
+/// not the board window, the calendar or the header animation.
+@MainActor
+final class ListFilter: ObservableObject {
+    @Published var filter: BoardFilter = .today
+    @Published var todayView: TodayView = .open
+}
+
 /// What the number next to the menu bar icon counts.
 enum CountMode: String, CaseIterable, Identifiable {
     case today
@@ -31,6 +45,22 @@ enum CountMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which control opened the status menu. The menu is drawn in that window, next to that control.
+enum MenuSource: String {
+    case boardPill
+    case boardAgent
+    case menuBar
+    case panel
+    case boardCalendar
+}
+
+/// Where a just-closed item was showing, so the line is drawn in that list and not in one it was never in.
+private struct StrikeHold {
+    var today: Bool
+    var all: Bool
+    var agent: Bool
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published private(set) var board: Board?
@@ -38,10 +68,24 @@ final class AppState: ObservableObject {
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var completing: Set<String> = []
+    /// True while a new item is being sent, so a second Enter does not add it twice.
+    @Published private(set) var isAdding = false
+    /// Items whose title is drawing a line. The row stays until the line is finished.
+    @Published private(set) var striking: Set<String> = []
+    private var strikeHolds: [String: StrikeHold] = [:]
+    private var strikeGeneration: [String: Int] = [:]
+    private var strikeTasks: [String: Task<Void, Never>] = [:]
     @Published private(set) var actionNotice: String?
-    @Published var filter: BoardFilter = .today
+    /// Not published on AppState: the list observes this directly.
+    let listFilter = ListFilter()
     @Published var page: DesktopPage = .board
+    /// The window shows the board, or the same items grouped by project.
+    @Published var showingProjects = false
     @Published private(set) var statusMenuItem: BoardItem?
+    /// Which page the menu opens on. The status pill opens the menu; Edit opens the editor.
+    @Published private(set) var statusMenuPage: StatusMenuPage = .menu
+    /// Which control opened it, so the menu is drawn in that window and not in the others.
+    @Published private(set) var statusMenuSource: MenuSource = .boardPill
     @Published var countMode: CountMode {
         didSet {
             UserDefaults.standard.set(countMode.rawValue, forKey: Self.countModeKey)
@@ -91,10 +135,10 @@ final class AppState: ObservableObject {
         return BoardLogic.sortedSections(board).compactMap { section in
             let allGroups = BoardLogic.groups(in: board, section: section.id)
             let groupViews = allGroups.compactMap { group -> DisplayGroup? in
-                let visible = BoardLogic.cardItems(in: board, group: group.id, theme: theme)
+                    let visible = BoardLogic.cardItems(in: board, group: group.id, theme: theme, hold: striking)
                 guard !visible.isEmpty else { return nil }
                 let showTitle = allGroups.count > 1 || group.title != section.title
-                let openCount = visible.filter { BoardLogic.openStatuses.contains($0.status) }.count
+                    let openCount = visible.filter { BoardLogic.openStatuses.contains($0.status) || striking.contains($0.id) }.count
                 return DisplayGroup(
                     id: group.id,
                     title: group.title,
@@ -111,9 +155,29 @@ final class AppState: ObservableObject {
     /// The items handed off to agents that are still running today, least recently checked first.
     var agentActiveItems: [BoardItem] {
         guard let board else { return [] }
-        return board.items
-            .filter { BoardLogic.agentActive($0) }
-            .sorted { ($0.agent?.lastSeen ?? "") < ($1.agent?.lastSeen ?? "") }
+        let active = board.items.filter { BoardLogic.agentActive($0) }
+        let activeIDs = Set(active.map(\.id))
+        let held = board.items.filter { item in
+            striking.contains(item.id) && strikeHolds[item.id]?.agent == true && !activeIDs.contains(item.id)
+        }
+        return (active + held).sorted { ($0.agent?.lastSeen ?? "") < ($1.agent?.lastSeen ?? "") }
+    }
+
+    /// The projects, the way the web page's project view shows them.
+    var projectViews: [DisplayProject] {
+        guard let board else { return [] }
+        return BoardLogic.projectViews(in: board, theme: boardTheme, hold: striking)
+    }
+
+    /// The items that have no project.
+    var unassignedItems: [BoardItem] {
+        guard let board else { return [] }
+        let rest = board.items.filter { BoardLogic.projectName($0) == nil }
+        return BoardLogic.projectItems(rest, theme: boardTheme, hold: striking)
+    }
+
+    func toggleProjects() {
+        showingProjects.toggle()
     }
 
     /// Test hooks.
@@ -159,16 +223,37 @@ final class AppState: ObservableObject {
     }
 
     /// Opens the status menu for an item, in the layer over the board.
-    func openStatusMenu(for item: BoardItem) {
+    func openStatusMenu(for item: BoardItem, from source: MenuSource) {
+        statusMenuPage = .menu
+        statusMenuSource = source
+        statusMenuItem = item
+    }
+
+    /// Opens the same menu already on the editor page.
+    func openItemEditor(for item: BoardItem, from source: MenuSource) {
+        statusMenuPage = .edit
+        statusMenuSource = source
         statusMenuItem = item
     }
 
     func closeStatusMenu() {
         statusMenuItem = nil
+        statusMenuPage = .menu
+    }
+
+    /// The copy of an item from the board held now. A menu can outlive the copy it opened with.
+    func currentItem(_ item: BoardItem) -> BoardItem {
+        board?.items.first { $0.id == item.id } ?? item
     }
 
     func groupTitle(for groupID: String) -> String? {
         board?.groups.first { $0.id == groupID }?.title
+    }
+
+    /// Where an item can be moved: "section · card", or just the section when the card stands for it.
+    var cardChoices: [(id: String, title: String)] {
+        guard let board else { return [] }
+        return BoardLogic.cardChoices(in: board)
     }
 
 
@@ -181,14 +266,32 @@ final class AppState: ObservableObject {
         return BoardLogic.todayItems(board, now: Date())
     }
 
+    /// Done today, or checked in today. The "今天" control lists these when it is flipped.
+    var todayDoneItems: [BoardItem] {
+        guard let board else { return [] }
+        return BoardLogic.finishedToday(board, now: Date())
+    }
+
     var openCount: Int { openItems.count }
     var todayCount: Int { todayItems.count }
+    var todayDoneCount: Int { todayDoneItems.count }
 
     /// The number next to the menu bar icon: today or all, whichever the user picked.
     var statusCount: Int {
         switch countMode {
         case .today: return todayCount
         case .all: return openCount
+        }
+    }
+
+    /// The two numbers on the menu bar, for the chosen scope. The icon shows done, then still to do.
+    var statusCounts: (undone: Int, done: Int) {
+        switch countMode {
+        case .today:
+            return (todayCount, todayDoneCount)
+        case .all:
+            let done = board?.items.filter { $0.status == "done" }.count ?? 0
+            return (openCount, done)
         }
     }
 
@@ -208,17 +311,61 @@ final class AppState: ObservableObject {
         countMode = mode
     }
 
+    /// Clicking 今天: the first click shows today's list, and every click after that
+    /// switches between 今天要做 and 今天做完.
+    func pressToday() {
+        if listFilter.filter == .today {
+            listFilter.todayView = listFilter.todayView == .open ? .done : .open
+        } else {
+            listFilter.filter = .today
+        }
+    }
+
+    func pressAll() {
+        listFilter.filter = .all
+    }
+
     var visibleItemIDs: Set<String> {
-        switch filter {
-        case .today: return Set(todayItems.map(\.id))
+        switch listFilter.filter {
+        case .today:
+            let items = listFilter.todayView == .done ? todayDoneItems : todayItems
+            return Set(items.map(\.id))
         case .all: return Set(openItems.map(\.id))
         }
     }
 
+    /// The values the tests read. Writing them does not redraw the board window.
+    var filter: BoardFilter {
+        get { listFilter.filter }
+        set { listFilter.filter = newValue }
+    }
+
+    var todayView: TodayView {
+        get { listFilter.todayView }
+        set { listFilter.todayView = newValue }
+    }
+
     var displaySections: [DisplaySection] {
         guard let board else { return [] }
-        return BoardLogic.sectionViews(board, itemIDs: visibleItemIDs)
+        return BoardLogic.sectionViews(board, itemIDs: visibleItemIDs.union(heldStrikeIDs))
     }
+
+    /// The just-closed rows this short list was already showing.
+    private var heldStrikeIDs: Set<String> {
+        Set(striking.filter { id in
+            guard let hold = strikeHolds[id] else { return false }
+            switch listFilter.filter {
+            case .today: return listFilter.todayView == .open && hold.today
+            case .all: return hold.all
+            }
+        })
+    }
+
+    func isStriking(_ id: String) -> Bool {
+        striking.contains(id)
+    }
+
+    var strikingIDs: Set<String> { striking }
 
     var updatedLabel: String {
         guard let lastUpdated else { return "还没连上" }
@@ -249,6 +396,9 @@ final class AppState: ObservableObject {
         timer?.invalidate()
         refreshTask?.cancel()
         noticeTask?.cancel()
+        for task in strikeTasks.values {
+            task.cancel()
+        }
     }
 
     func refresh() {
@@ -260,7 +410,7 @@ final class AppState: ObservableObject {
             do {
                 let board = try await TodoAPI.fetch()
                 guard generation == self.boardGeneration else { return }
-                self.board = board
+                self.applyBoard(board)
                 self.errorText = nil
                 self.lastUpdated = Date()
                 let stillThere = Set(board.items.map(\.id))
@@ -288,7 +438,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             do {
                 let board = try await TodoAPI.complete(item)
-                self.board = board
+                self.applyBoard(board)
                 self.lastUpdated = Date()
                 self.errorText = nil
                 self.expanded.remove(item.id)
@@ -325,6 +475,55 @@ final class AppState: ObservableObject {
         change(item) { try await TodoAPI.checkIn(item, done: done) }
     }
 
+    /// Checks a recurring item in on one day, or takes that day's check-in back.
+    func checkIn(_ item: BoardItem, date: String, done: Bool) {
+        change(item) { try await TodoAPI.checkIn(item, done: done, date: date) }
+    }
+
+    /// Writes the fields the editor changed. Empty strings clear a due date or a priority.
+    func updateItem(_ item: BoardItem, fields: [String: Any]) {
+        change(item) { try await TodoAPI.update(item, fields: fields) }
+    }
+
+    func moveItem(_ item: BoardItem, direction: String) {
+        change(item) { try await TodoAPI.move(item, direction: direction) }
+    }
+
+    func addComment(_ item: BoardItem, text: String) {
+        change(item) { try await TodoAPI.addComment(item, text: text) }
+    }
+
+    func deleteItem(_ item: BoardItem) {
+        change(item) { try await TodoAPI.remove(item) }
+    }
+
+    /// Adds an item on a card. A project name is set only when one was given. Returns false when it was not added.
+    @discardableResult
+    func addItem(group: String, title: String, project: String? = nil) async -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let named = project?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty, !group.isEmpty, !isAdding else { return false }
+        isAdding = true
+        defer { isAdding = false }
+        boardGeneration += 1
+        let generation = boardGeneration
+        do {
+            let board = try await TodoAPI.addItem(group: group, title: trimmed, project: named.isEmpty ? nil : named)
+            guard generation == boardGeneration else { return false }
+            applyBoard(board)
+            lastUpdated = Date()
+            errorText = nil
+            actionNotice = "已添加：\(trimmed)"
+            clearNoticeLater()
+            notifyBoardObservers()
+            return true
+        } catch {
+            guard generation == boardGeneration else { return false }
+            errorText = error.localizedDescription
+            return false
+        }
+    }
+
     /// One write: mark the item busy, send the change, put the fresh board back.
     private func change(_ item: BoardItem, _ send: @escaping () async throws -> Board) {
         guard !completing.contains(item.id) else { return }
@@ -335,7 +534,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             do {
                 let board = try await send()
-                self.board = board
+                self.applyBoard(board)
                 self.lastUpdated = Date()
                 self.errorText = nil
                 self.notifyBoardObservers()
@@ -356,7 +555,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             do {
                 let board = try await TodoAPI.markSeen(item)
-                self.board = board
+                self.applyBoard(board)
                 self.lastUpdated = Date()
                 self.errorText = nil
                 self.notifyBoardObservers()
@@ -373,6 +572,42 @@ final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             guard !Task.isCancelled else { return }
             self?.actionNotice = nil
+        }
+    }
+
+    /// Puts a new board up. An item that just left the open states stays put long enough for the line to finish.
+    private func applyBoard(_ board: Board) {
+        noteStrikes(from: self.board, to: board)
+        self.board = board
+    }
+
+    private func noteStrikes(from old: Board?, to new: Board) {
+        guard let old else { return }
+        guard BoardMotion.animation(reduced: BoardMotion.reduceMotion, duration: BoardMotion.strikeDuration) != nil else { return }
+        let before = Dictionary(old.items.map { ($0.id, $0.status) }, uniquingKeysWith: { current, _ in current })
+        let today = Set(BoardLogic.todayItems(old).map(\.id))
+        let open = Set(old.items.lazy.filter { BoardLogic.openStatuses.contains($0.status) }.map(\.id))
+        for item in new.items {
+            guard let status = before[item.id] else { continue }
+            guard BoardLogic.shouldStrike(from: status, to: item.status) else { continue }
+            beginStrike(item.id, today: today.contains(item.id), all: open.contains(item.id), agent: status == "agent")
+        }
+    }
+
+    private func beginStrike(_ id: String, today: Bool, all: Bool, agent: Bool) {
+        let generation = (strikeGeneration[id] ?? 0) + 1
+        strikeGeneration[id] = generation
+        strikeHolds[id] = StrikeHold(today: today, all: all, agent: agent)
+        striking.insert(id)
+        strikeTasks[id]?.cancel()
+        strikeTasks[id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(BoardMotion.strikeHold * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            guard self.strikeGeneration[id] == generation else { return }
+            self.striking.remove(id)
+            self.strikeHolds[id] = nil
+            self.strikeTasks[id] = nil
+            self.strikeGeneration[id] = nil
         }
     }
 

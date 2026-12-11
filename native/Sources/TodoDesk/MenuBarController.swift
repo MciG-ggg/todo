@@ -47,10 +47,15 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     private func updateStatusItem() {
         guard let button = statusItem.button else { return }
-        let count = state.statusCount
-        button.title = count > 0 ? " \(count)" : ""
         let scope = state.countMode == .today ? "今天" : "全部"
-        button.toolTip = "\(scope) \(count) 项 · 未完成 \(state.openCount) · 点一下打开看板，右键更多"
+        guard state.board != nil else {
+            button.title = ""
+            button.toolTip = "正在连接看板"
+            return
+        }
+        let counts = state.statusCounts
+        button.title = " \(counts.done)/\(counts.undone)"
+        button.toolTip = "\(scope) · 已做 \(counts.done) · 未做 \(counts.undone) · 点一下看列表，右键更多"
     }
 
     /// The right-click menu: what the number counts, the board window, the desktop panel, and quitting.
@@ -126,7 +131,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     @objc private func togglePopover(_ sender: Any?) {
-        // A right click opens the menu; a left click opens the window.
+        // A right click opens the menu; a left click opens the short list under the icon.
         if let event = NSApp.currentEvent, event.type == .rightMouseUp {
             if let button = statusItem.button {
                 statusItem.menu = buildMenu()
@@ -135,11 +140,15 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             }
             return
         }
-        // Clicking the icon brings up the app: the window is the main way in.
+        if popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        // The click that closed the popover must not open it again.
         if let lastClosedAt, Date().timeIntervalSince(lastClosedAt) < 0.25 {
             return
         }
-        state.windowController?.show(page: .board)
+        showPopover()
     }
 
     /// The small list that hangs off the icon, for a quick look without opening the window.

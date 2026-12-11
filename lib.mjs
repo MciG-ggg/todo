@@ -18,6 +18,7 @@ export * from "./core/schema.mjs";
 export * from "./core/items.mjs";
 export * from "./core/board.mjs";
 export * from "./core/places.mjs";
+export * from "./core/projects.mjs";
 export * from "./core/report.mjs";
 export * from "./core/store.mjs";
 export { LABEL, SHORT, ICON, ORDER, OPEN, sections as sectionsOf, groupsOf, itemsOf, sortedItems } from "./web/lib/model.js";

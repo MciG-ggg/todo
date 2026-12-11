@@ -1,6 +1,44 @@
 import AppKit
 import SwiftUI
 
+/// Whether a full-screen window covers the screen the sticker is on.
+enum PanelVisibility {
+    /// `window` uses Quartz coordinates (origin at the top-left of the main display).
+    /// `screen` is an AppKit frame. A window on another display does not count.
+    static func covers(screen: NSRect, window: NSRect, primaryHeight: CGFloat) -> Bool {
+        let appKit = NSRect(
+            x: window.origin.x,
+            y: primaryHeight - window.origin.y - window.height,
+            width: window.width,
+            height: window.height
+        )
+        guard appKit.width >= screen.width - 2, appKit.height >= screen.height - 2 else { return false }
+        return abs(appKit.minX - screen.minX) < 8 && abs(appKit.minY - screen.minY) < 8
+    }
+
+    /// Full-screen app windows sit at the normal level, or just above it. Desktop and this
+    /// sticker are below 0, so a screen-sized desktop window must not count. The Dock keeps
+    /// its own screen-sized window at the Dock level; the menu bar sits above that. Neither is
+    /// an app going full screen.
+    static func screenIsCovered(screen: NSRect, windows: [[String: Any]], primaryHeight: CGFloat) -> Bool {
+        let dock = Int(CGWindowLevelForKey(.dockWindow))
+        for window in windows {
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer >= 0, layer < dock else { continue }
+            if let alpha = window[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
+            guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let x = bounds["X"] as? Double,
+                  let y = bounds["Y"] as? Double,
+                  let width = bounds["Width"] as? Double,
+                  let height = bounds["Height"] as? Double else { continue }
+            let quartz = NSRect(x: x, y: y, width: width, height: height)
+            if covers(screen: screen, window: quartz, primaryHeight: primaryHeight) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 @MainActor
 final class DesktopPanelController: NSObject, NSWindowDelegate {
     enum Level: String {
@@ -20,12 +58,24 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
     private var container: NSView?
     private var dragHandle: PanelDragView?
     private var resizeHandle: PanelResizeView?
-    private var workspaceObserver: NSObjectProtocol?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private let frameKey = "TodoDesk.panelFrame"
     private let sizeKey = "TodoDesk.panelSize"
     private let levelKey = "TodoDesk.panelLevel"
     static let minSize = NSSize(width: 280, height: 300)
     static let maxSize = NSSize(width: 720, height: 1100)
+
+    /// Just under ordinary windows. The desktop-icon band belongs to Finder and WindowServer;
+    /// on a second display it often only draws underneath a full-screen space.
+    static let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.normalWindow)) - 1)
+    /// Every normal space, including while another app is frontmost. Not a full-screen space:
+    /// `canJoinAllApplications` would follow another app into full screen.
+    static let desktopBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone
+    ]
+    static let floatingBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone
+    ]
     private var panelSize: NSSize {
         let width = UserDefaults.standard.double(forKey: sizeKey)
         let height = UserDefaults.standard.double(forKey: "\(sizeKey).height")
@@ -39,14 +89,12 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
 
     func configure(state: AppState) {
         self.state = state
-        observeFrontmostApp()
+        observeSpaces()
         if state.showDesktopPanel {
-            show()
+            updateVisibility()
         }
     }
 
-    /// Desktop level sits below every app window, so a transparent window shows the panel through
-    /// it. Floating level stays on top of app windows instead.
     var level: Level {
         get { Level(rawValue: UserDefaults.standard.string(forKey: levelKey) ?? "") ?? .desktop }
         set {
@@ -60,77 +108,80 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
         guard let panel else { return }
         switch level {
         case .desktop:
-            panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-            panel.collectionBehavior = [.stationary, .ignoresCycle]
+            panel.level = Self.desktopLevel
+            panel.collectionBehavior = Self.desktopBehavior
         case .floating:
             panel.level = .floating
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            panel.collectionBehavior = Self.floatingBehavior
         }
     }
 
     func setVisible(_ visible: Bool) {
         if visible {
-            if !frontmostAppIsFullScreen { show() }
+            updateVisibility()
         } else {
             panel?.orderOut(nil)
         }
     }
 
-    /// The panel lives on the desktop, so it steps aside when a full screen app is in front:
-    /// otherwise it shows through a transparent full screen window.
-    private func observeFrontmostApp() {
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.updateVisibility()
-            }
+    private func observeSpaces() {
+        guard workspaceObservers.isEmpty else { return }
+        let names: [Notification.Name] = [
+            NSWorkspace.didActivateApplicationNotification,
+            NSWorkspace.activeSpaceDidChangeNotification
+        ]
+        for name in names {
+            workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.updateVisibility()
+                }
+            })
         }
     }
 
+    /// Hide on the display that actually went full screen. Another display's full-screen app
+    /// must not dismiss a sticker parked on the built-in screen.
     private func updateVisibility() {
-        guard let state else { return }
-        guard state.showDesktopPanel else {
+        guard state?.showDesktopPanel == true else {
             panel?.orderOut(nil)
             return
         }
-        // In floating mode the panel is meant to be on top, full screen app or not.
-        if level == .floating {
-            panel?.orderFrontRegardless()
-            return
-        }
-        if frontmostAppIsFullScreen {
-            panel?.orderOut(nil)
+        guard let panel = ensurePanel() else { return }
+        if screenIsCovered {
+            panel.orderOut(nil)
         } else {
-            panel?.orderFrontRegardless()
+            panel.orderFrontRegardless()
         }
     }
 
-    private var frontmostAppIsFullScreen: Bool {
-        guard let frontmost = NSWorkspace.shared.frontmostApplication else { return false }
-        guard frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
-        let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        for window in windowList {
-            guard let pid = window[kCGWindowOwnerPID as String] as? Int, pid == frontmost.processIdentifier else { continue }
-            guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
-                  let width = bounds["Width"] as? Double,
-                  let height = bounds["Height"] as? Double else { continue }
-            // A full screen window covers one whole screen, menu bar and dock included.
-            let coversWholeScreen = NSScreen.screens.contains { screen in
-                width >= screen.frame.width && height >= screen.frame.height
-            }
-            if coversWholeScreen {
-                return true
-            }
+    private var screenIsCovered: Bool {
+        guard let screen = screenForPanel()?.frame else { return false }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.height
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return PanelVisibility.screenIsCovered(screen: screen, windows: windows, primaryHeight: primaryHeight)
+    }
+
+    private func screenForPanel() -> NSScreen? {
+        guard let panel else { return nil }
+        if let screen = panel.screen { return screen }
+        let frame = panel.frame
+        return NSScreen.screens.max { lhs, rhs in
+            Self.area(lhs.frame.intersection(frame)) < Self.area(rhs.frame.intersection(frame))
         }
-        return false
+    }
+
+    private static func area(_ rect: NSRect) -> CGFloat {
+        guard !rect.isNull, !rect.isEmpty else { return 0 }
+        return rect.width * rect.height
     }
 
     deinit {
-        if let workspaceObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
     }
 
@@ -149,17 +200,15 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        // Above the Finder desktop and its icons, below normal app windows: the panel stays on the
-        // desktop but still receives clicks and can be dragged.
-        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        // Without canJoinAllSpaces the panel belongs to the space it was made in, so it stays on the
-        // desktop and does not follow into a full screen app.
-        panel.collectionBehavior = [.stationary, .ignoresCycle]
+        panel.level = Self.desktopLevel
+        panel.collectionBehavior = Self.desktopBehavior
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
+        panel.canHide = false
+        panel.animationBehavior = .none
         panel.becomesKeyOnlyIfNeeded = true
         panel.isMovableByWindowBackground = true
         panel.delegate = self
@@ -244,6 +293,7 @@ final class PanelDragView: NSView {
 
     private var dragOrigin: NSPoint = .zero
     private var dragStart: NSPoint = .zero
+    private var displayAtStart: UInt32?
 
     override func mouseDown(with event: NSEvent) {
         beginDrag(at: NSEvent.mouseLocation)
@@ -257,34 +307,94 @@ final class PanelDragView: NSView {
         guard let window else { return }
         dragOrigin = window.frame.origin
         dragStart = mouseLocation
+        displayAtStart = Self.displayID(for: window.frame)
     }
 
     func drag(to mouseLocation: NSPoint) {
         guard let window else { return }
+        let screens = NSScreen.screens.map(\.visibleFrame)
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 0, height: 0)
         let origin = PanelDragView.origin(
             anchor: dragOrigin,
             dragStart: dragStart,
             mouseLocation: mouseLocation,
             windowSize: window.frame.size,
-            visible: visible
+            visible: visible,
+            screens: screens
         )
         window.setFrameOrigin(origin)
     }
 
     override func mouseUp(with event: NSEvent) {
+        moveOntoTheScreenItLandedOn()
         onDragEnd?()
     }
 
-    /// Where the window goes: the anchor plus the pointer offset, kept inside the visible screen.
-    static func origin(anchor: NSPoint, dragStart: NSPoint, mouseLocation: NSPoint, windowSize: NSSize, visible: NSRect) -> NSPoint {
+    /// Where the window goes: the anchor plus the pointer offset.
+    /// One screen keeps the window inside it. Extra screens let it cross onto the display under the pointer.
+    static func origin(
+        anchor: NSPoint,
+        dragStart: NSPoint,
+        mouseLocation: NSPoint,
+        windowSize: NSSize,
+        visible: NSRect,
+        screens: [NSRect] = []
+    ) -> NSPoint {
         var origin = anchor
         origin.x += mouseLocation.x - dragStart.x
         origin.y += mouseLocation.y - dragStart.y
+        let frames = (screens.isEmpty ? [visible] : screens).filter { $0.width > 0 && $0.height > 0 }
+        guard !frames.isEmpty else { return origin }
+        let proposed = NSRect(origin: origin, size: windowSize)
+        if frames.contains(where: { $0.contains(proposed) }) {
+            return origin
+        }
+        if frames.filter({ $0.intersects(proposed) }).count >= 2 {
+            return origin
+        }
+        let home = frames.first(where: { $0.contains(mouseLocation) })
+            ?? frames.min(by: { distance($0, mouseLocation) < distance($1, mouseLocation) })
+            ?? frames[0]
+        return clamp(origin, size: windowSize, to: home)
+    }
+
+    private static func clamp(_ origin: NSPoint, size: NSSize, to visible: NSRect) -> NSPoint {
         guard visible.width > 0, visible.height > 0 else { return origin }
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - windowSize.width)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - windowSize.height)
-        return origin
+        let maxX = max(visible.minX, visible.maxX - size.width)
+        let maxY = max(visible.minY, visible.maxY - size.height)
+        return NSPoint(
+            x: min(max(origin.x, visible.minX), maxX),
+            y: min(max(origin.y, visible.minY), maxY)
+        )
+    }
+
+    private static func distance(_ rect: NSRect, _ point: NSPoint) -> CGFloat {
+        let dx = max(rect.minX - point.x, point.x - rect.maxX, 0)
+        let dy = max(rect.minY - point.y, point.y - rect.maxY, 0)
+        return (dx * dx) + (dy * dy)
+    }
+
+    /// A desktop-level window keeps the screen it was first shown on until it is ordered out and in again.
+    private func moveOntoTheScreenItLandedOn() {
+        guard let window else { return }
+        guard let displayAtStart, let landed = Self.displayID(for: window.frame), landed != displayAtStart else { return }
+        let frame = window.frame
+        window.orderOut(nil)
+        window.setFrame(frame, display: true)
+        window.orderFrontRegardless()
+    }
+
+    private static func displayID(for frame: NSRect) -> UInt32? {
+        let screen = NSScreen.screens.max { lhs, rhs in
+            area(lhs.frame.intersection(frame)) < area(rhs.frame.intersection(frame))
+        }
+        guard let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+        return number.uint32Value
+    }
+
+    private static func area(_ rect: NSRect) -> CGFloat {
+        guard !rect.isNull, !rect.isEmpty else { return 0 }
+        return rect.width * rect.height
     }
 }
 

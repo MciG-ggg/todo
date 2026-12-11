@@ -122,6 +122,33 @@ test("priority: set, change and clear it; a value that is not high / medium / lo
   assert.equal(doc.items.find((i) => i.id === log.id).priority, "medium");
 });
 
+test("project: set, change and clear it; an empty name removes it", () => {
+  const doc = docWith([{ id: "a", group: "g", title: "t", status: "todo" }]);
+  const it = doc.items[0];
+  assert.deepEqual(L.applyPatch(it, { project: "看板" }), { project: [null, "看板"] });
+  assert.deepEqual(L.applyPatch(it, { project: "看板本体" }), { project: ["看板", "看板本体"] });
+  assert.deepEqual(L.applyPatch(it, { project: "" }), { project: ["看板本体", null] });
+  assert.equal("project" in it, false, "an empty string removes the field");
+  L.applyPatch(it, { project: "  看板  " });
+  assert.equal(it.project, "看板", "the name is trimmed");
+  const log = L.addItem(doc, { group: "g", title: "new", project: "另一个" });
+  assert.equal(doc.items.find((i) => i.id === log.id).project, "另一个");
+});
+
+test("projects: renaming changes the name on every item, taking one away leaves the items", () => {
+  const doc = docWith([
+    { id: "a", group: "g", title: "t", status: "todo", project: "p" },
+    { id: "b", group: "g", title: "u", status: "todo", project: "p" },
+    { id: "c", group: "g", title: "v", status: "todo", project: "q" },
+  ]);
+  const log = L.renameProject(doc, "p", "P2");
+  assert.equal(log.items, 2);
+  assert.deepEqual(doc.items.map((i) => i.project), ["P2", "P2", "q"]);
+  assert.equal(L.renameProject(doc, "p", "P2"), null, "renaming a project that is not there changes nothing");
+  assert.equal(L.clearProject(doc, "P2").items, 2);
+  assert.deepEqual(doc.items.map((i) => i.project ?? null), [null, null, "q"]);
+});
+
 test("sortedItems: higher priority first within a card, ties in order; itemsOf keeps its plain order", () => {
   const doc = docWith([
     { id: "n", group: "g", title: "none", status: "todo", order: 5 },

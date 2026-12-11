@@ -56,5 +56,10 @@ export function actions(send) {
       rename: (from, to) => send("PATCH", "/api/places", { from, to }),
       remove: (name) => send("DELETE", "/api/places", { name }),
     },
+    // Projects: the name on an item. Renaming one changes it on every item that has it
+    projects: {
+      rename: (from, to) => send("PATCH", "/api/projects", { from, to }),
+      remove: (name) => send("DELETE", "/api/projects", { name }),
+    },
   };
 }

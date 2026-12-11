@@ -27,6 +27,7 @@ export function toMarkdown(doc) {
     }
     if (i.status === "waiting" && i.waitingOn) extra.push(`在等：${i.waitingOn}`);
     if (i.due) extra.push(`截止：${i.due}`);
+    if (i.project) extra.push(`项目：${i.project}`);
     if (i.repeat?.days?.length) extra.push(`重复：${repeatLabel(i.repeat)}`);
     if (i.note) extra.push(i.note);
     if (i.status === "dropped" && i.reason) extra.push(`原因：${i.reason}`);
@@ -67,6 +68,7 @@ export function toMarkdown(doc) {
 export function summary(doc, { includeTodo = true } = {}) {
   const now = Date.now();
   const groupTitle = (id) => doc.groups.find((g) => g.id === id)?.title ?? id;
+  const where = (i) => `${groupTitle(i.group)}${i.project ? `｜${i.project}` : ""}`; // the card, and the project it is in
   const by = (s) => doc.items.filter((i) => i.status === s);
   const lines = [`${doc.theme?.title || "ToDo"}（rev ${doc.rev}，更新于 ${rel(doc.updatedAt, now)}）`];
   const agent = by("agent").filter((i) => agentActive(i)).sort((a, b) => (a.agent?.lastSeen ?? "").localeCompare(b.agent?.lastSeen ?? ""));
@@ -76,12 +78,12 @@ export function summary(doc, { includeTodo = true } = {}) {
   if (places.length) lines.push(`常挂的地方（最近用过的在前，挂 Agent 时照这个写）：${places.join("、")}`);
   for (const i of agent) {
     const a = i.agent ?? {};
-    lines.push(`- [${i.id}] ${i.title}｜${groupTitle(i.group)}｜挂在：${a.where || "没写"}｜挂了 ${rel(a.since, now)}｜上次看 ${rel(a.lastSeen, now)}${a.note ? `｜${a.note}` : ""}`);
+    lines.push(`- [${i.id}] ${i.title}｜${where(i)}｜挂在：${a.where || "没写"}｜挂了 ${rel(a.since, now)}｜上次看 ${rel(a.lastSeen, now)}${a.note ? `｜${a.note}` : ""}`);
   }
   for (const s of ["doing", "waiting"]) {
     const xs = by(s);
     lines.push("", `${ICON[s]} ${LABEL[s]}（${xs.length}）`);
-    for (const i of xs) lines.push(`- [${i.id}] ${i.title}｜${groupTitle(i.group)}${i.waitingOn ? `｜在等：${i.waitingOn}` : ""}${i.due ? `｜截止：${i.due}` : ""}`);
+    for (const i of xs) lines.push(`- [${i.id}] ${i.title}｜${where(i)}${i.waitingOn ? `｜在等：${i.waitingOn}` : ""}${i.due ? `｜截止：${i.due}` : ""}`);
   }
   const reps = doc.items.filter((i) => i.repeat?.days?.length && OPEN.includes(i.status));
   if (reps.length) {
@@ -101,7 +103,7 @@ export function summary(doc, { includeTodo = true } = {}) {
   }
   const todo = by("todo");
   lines.push("", `○ 还没做（${todo.length}）`);
-  if (includeTodo) for (const i of todo) lines.push(`- [${i.id}] ${i.title}｜${groupTitle(i.group)}${i.due ? `｜截止：${i.due}` : ""}`);
+  if (includeTodo) for (const i of todo) lines.push(`- [${i.id}] ${i.title}｜${where(i)}${i.due ? `｜截止：${i.due}` : ""}`);
   lines.push("", `✓ 做完了 ${by("done").length} 条，✕ 不做了 ${by("dropped").length} 条。`);
   return lines.join("\n");
 }

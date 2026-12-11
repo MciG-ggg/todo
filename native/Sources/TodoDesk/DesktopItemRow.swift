@@ -5,10 +5,15 @@ struct BoardItemRow: View {
     let item: BoardItem
     let theme: BoardTheme
     @ObservedObject var state: AppState
+    /// The card the item is in; shown in the project view, where the items come from every card.
+    var cardLabel: String?
+    /// The project of the item; not shown in the project view, where it is the same for every row.
+    var showProject = true
 
     private var due: DueInfo? { BoardLogic.dueInfo(item.due) }
     private var repeatState: RepeatState? { BoardLogic.repeatState(item) }
     private var isOpen: Bool { BoardLogic.openStatuses.contains(item.status) }
+    private var drawing: Bool { state.isStriking(item.id) }
 
     /// A recurring item done for today, or resting today, has a faded title (web/styles.css .today-done).
     private var faded: Bool {
@@ -21,12 +26,14 @@ struct BoardItemRow: View {
             StatusPill(item: item, theme: theme, state: state)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title)
-                    .font(.system(size: theme.fontSizeValue))
-                    .strikethrough(item.status == "done" || item.status == "dropped", color: .secondary)
-                    .foregroundStyle(faded || !isOpen ? Color.secondary : Color.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                StrikeTitle(
+                    text: item.title,
+                    font: .system(size: theme.fontSizeValue),
+                    color: (faded || !isOpen) && !drawing ? Color.secondary : Color.primary,
+                    selectable: true,
+                    struck: item.status == "done" || item.status == "dropped",
+                    drawing: drawing
+                )
 
                 if let note = item.note, !note.isEmpty, !BoardLogic.isDocNote(note) {
                     Text(note)
@@ -36,12 +43,44 @@ struct BoardItemRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                MetaLine(item: item, due: due, repeatState: repeatState)
+                MetaLine(item: item, due: due, repeatState: repeatState, cardLabel: cardLabel, showProject: showProject)
             }
             Spacer(minLength: 0)
+
+            if isOpen {
+                ItemOrderButtons(item: item, state: state)
+            }
         }
         .padding(.vertical, theme.compact ? 6 : 10)
         .contentShape(Rectangle())
+    }
+}
+
+/// Up and down, the same two buttons the web page puts on the right of an open item.
+struct ItemOrderButtons: View {
+    let item: BoardItem
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        VStack(spacing: 1) {
+            orderButton("chevron.up", direction: "up", help: "上移")
+            orderButton("chevron.down", direction: "down", help: "下移")
+        }
+        .padding(.top, 2)
+    }
+
+    private func orderButton(_ symbol: String, direction: String, help: String) -> some View {
+        Button {
+            state.moveItem(item, direction: direction)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 8, weight: .semibold))
+                .frame(width: 16, height: 14)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .disabled(state.completing.contains(item.id))
     }
 }
 
@@ -50,6 +89,8 @@ struct MetaLine: View {
     let item: BoardItem
     let due: DueInfo?
     let repeatState: RepeatState?
+    var cardLabel: String?
+    var showProject = true
 
     var body: some View {
         let parts = self.parts
@@ -68,6 +109,9 @@ struct MetaLine: View {
     /// The parts of the meta line, in the order the web page shows them.
     private var parts: [AnyView] {
         var out: [AnyView] = []
+        if let cardLabel {
+            out.append(AnyView(Text("在 \(cardLabel)")))
+        }
         if let priority = item.priority, priority != "low" {
             out.append(AnyView(
                 Text(priority == "high" ? "高优先级" : "中优先级")
@@ -87,6 +131,9 @@ struct MetaLine: View {
                     .foregroundStyle(due.isOverdue ? Color.red : Color.secondary)
             ))
         }
+        if showProject, let project = item.project, !project.isEmpty {
+            out.append(AnyView(Text(project)))
+        }
         if let repeatState {
             out.append(AnyView(Text("↻ \(repeatState.label)")))
         }
@@ -95,6 +142,9 @@ struct MetaLine: View {
         }
         if item.status == "waiting", let waiting = item.waitingOn, !waiting.isEmpty {
             out.append(AnyView(Text("在等 \(waiting)")))
+        }
+        if let count = item.comments?.count, count > 0 {
+            out.append(AnyView(Text("💬 \(count)")))
         }
         return out
     }
@@ -144,13 +194,10 @@ struct StatusPill: View {
         label
             .opacity(busy ? 0.6 : 1)
             .background(
-                // Where the pill is, so the menu layer can put itself next to it.
-                GeometryReader { geometry in
-                    Color.clear.preference(
-                        key: PillAnchorKey.self,
-                        value: geometry.frame(in: .named("board"))
-                    )
-                }
+                AnchorProbe(
+                    active: state.statusMenuItem?.id == item.id && state.statusMenuSource == .boardPill,
+                    token: PillAnchorKey.key(.boardPill, item.id)
+                )
             )
             .onTapGesture { openMenu() }
             .help("改状态")
@@ -159,7 +206,7 @@ struct StatusPill: View {
     /// The menu opens in the layer over the board: inside the scroll view it would be clipped.
     private func openMenu() {
         guard !busy else { return }
-        state.openStatusMenu(for: item)
+        state.openStatusMenu(for: item, from: .boardPill)
     }
 
     private var label: some View {
@@ -184,6 +231,8 @@ struct StatusPill: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(background)
         )
+        .animation(BoardMotion.quick, value: item.status)
+        .animation(BoardMotion.quick, value: doneToday)
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .strokeBorder(border, style: StrokeStyle(lineWidth: 1, dash: item.status == "agent" ? [3, 2] : []))
@@ -192,13 +241,13 @@ struct StatusPill: View {
     }
 
     private var foreground: Color {
-        if item.status == "doing" { return .white }
+        if item.status == "doing" { return theme.doingInk }
         if item.status == "done" || item.status == "dropped" { return .secondary }
         return .primary
     }
 
     private var background: Color {
-        if item.status == "doing" { return theme.accentColor }
+        if item.status == "doing" { return theme.doingFill }
         if item.status == "waiting" { return Color.primary.opacity(0.10) }
         return Color(nsColor: .controlBackgroundColor)
     }

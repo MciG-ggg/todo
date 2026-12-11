@@ -49,8 +49,14 @@ export function build(out, root = ROOT) {
   swap('href="/styles.css"', 'href="/web/styles.css"');
   swap('src="/main.js"', 'src="/demo/main.js"');
   swap("<title>ToDo</title>", `<title>Axi's ToDo · 示例</title>\n<meta name="description" content="一个 ToDo 看板的示例。数据是编的，可以随便点，刷新回到原样。" />`);
+  // The icons sit next to the stylesheet in the build, so their links point there too. They are optional: a page without
+  // them keeps working.
+  for (const icon of ["favicon.svg", "favicon.png", "apple-touch-icon.png"]) {
+    html = html.replaceAll(`href="/${icon}`, `href="/web/${icon}`);
+  }
   const fonts = fs.readdirSync(path.join(root, "web/fonts")).filter((f) => f.endsWith(".woff2")).map((f) => `web/fonts/${f}`);
-  const files = ["web/styles.css", ...fonts, ...moduleGraph(root)];
+  const icons = ["web/favicon.svg", "web/favicon.png", "web/apple-touch-icon.png"].filter((f) => fs.existsSync(path.join(root, f)));
+  const files = ["web/styles.css", ...fonts, ...icons, ...moduleGraph(root)];
   for (const f of files) {
     fs.mkdirSync(path.join(out, path.dirname(f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(out, f));

@@ -106,9 +106,12 @@ struct AgentCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(item.title)
-                .font(.system(size: 15, weight: .bold))
-                .fixedSize(horizontal: false, vertical: true)
+            StrikeTitle(
+                text: item.title,
+                font: .system(size: 15, weight: .bold),
+                struck: item.status == "done" || item.status == "dropped",
+                drawing: state.isStriking(item.id)
+            )
             HStack(spacing: 6) {
                 Text("挂在 \(item.agent?.place?.isEmpty == false ? item.agent!.place! : "没写")")
                 if let group = state.groupTitle(for: item.group) {
@@ -136,6 +139,13 @@ struct AgentCard: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
+                Button("⋯") {
+                    state.openStatusMenu(for: item, from: .boardAgent)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("更多")
+
                 Button(item.repeatRule == nil ? "做完了" : "今天做完了") {
                     state.complete(item)
                 }
@@ -147,8 +157,20 @@ struct AgentCard: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+
+                Button("编辑") {
+                    state.openItemEditor(for: item, from: .boardAgent)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             .padding(.top, 4)
+            .background(
+                AnchorProbe(
+                    active: state.statusMenuItem?.id == item.id && state.statusMenuSource == .boardAgent,
+                    token: PillAnchorKey.key(.boardAgent, item.id)
+                )
+            )
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -22,6 +22,8 @@ todo comment tmw3jptu737z "已跑通 B1/B2，吞吐 0.0681 task/s"  # 给条目�
 todo mine --where air-1        # 挂在 air-1 的活儿
 todo add "看 PR" --group 工程  # 加条目
 todo done tmw3jptu737z         # 标记做完
+todo list --project nanovllm  # 只列某个项目的条目
+todo projects                  # 有哪些项目，各有几条
 ```
 
 安装：`ln -s "$PWD/cli/todo.mjs" ~/.local/bin/todo`，或在本仓库跑 `npm link`。看板要密码时设 `TODO_PASSWORD_FILE`，或给每条命令加 `--password-file`。完整命令、筛选和 `--json` 字段见 `todo --help`。
@@ -40,6 +42,7 @@ todo done tmw3jptu737z         # 标记做完
   - `status`：`todo`（还没做）、`doing`（我在做）、`agent`（Agent 在做）、`waiting`（等别人）、`done`（做完了）、`dropped`（不做了）
   - `priority`：`high`、`medium`、`low`；没有优先级就没有这个字段
   - `group`：所属卡片的 id
+  - `project`：项目名（字符串），没有就没有这个字段。项目只是挂在条目上的一个名字，**条目不会因此换卡片**；网页上顶栏切到「项目」就能看到每个项目的全部条目
   - `due`：截止日期，通常 `YYYY-MM-DD`，也可以带时间或写成 `10-21`
   - `repeat`：打卡规则 `{days: [1,2,3,4,5], time: "09:00"}`；`days` 用 JS 星期（0 = 周日，1 = 周一）
   - **过期没打卡**：该打卡的日子过了还没打卡，网页上是个红叉，而且**不能再补**（服务端直接拒，`todo check --date` 会报
@@ -61,7 +64,9 @@ todo done tmw3jptu737z         # 标记做完
 
 `--json` 时 stdout 只有一个 JSON 对象，其它输出都走 stderr；失败时也是 JSON：`{"ok": false, "error": "…"}`，退出码 1。
 
-顶层字段：`ok`、`command`、`generatedAt`、`rev`、`server`、`items`、`sections`、`warnings`。`items` 的字段见 `todo --help` 的 `--json` 一节。`sections` 是分区和卡片的树，卡片上的 `count` 是未完成条目数。
+顶层字段：`ok`、`command`、`generatedAt`、`rev`、`server`、`items`、`sections`、`warnings`。`items` 的字段见 `todo --help` 的 `--json` 一节。`sections` 是分区和卡片的树，卡片上的 `count` 是未完成条目数。`todo projects --json` 另有 `projects`：每个项目 `{name, open, total, updatedAt, items}`。
+
+改项目名用 `todo set <id> --project <名字>`；整块改用接口 `PATCH /api/projects {"from": "旧名", "to": "新名"}`（每个条目一起改），`DELETE /api/projects {"name": "名字"}` 把项目从条目上摘掉（条目本身留着）。
 
 ## actor
 
