@@ -1,14 +1,63 @@
 // The API table: one line per endpoint.
-// HANDLERS: handled directly; what they return is the response.
+// HANDLERS: handled directly; what they return is the response. A handler that reads the request body sets
+// fn.needsBody = true, so unrelated POST endpoints keep ignoring their body.
 // EDITS: the endpoints that change data, in core/edits.mjs (the demo site uses the same table in the browser); server.mjs runs
 // each in one transaction (mutate), records who made the change and returns the whole updated document.
 import * as L from "../lib.mjs";
 import { syncCanvas, syncing, readState } from "../canvas-sync.mjs";
+import { fetchPage, fetchImage, titleOf, coverOf, sourceOf } from "../core/reading.mjs";
+import { saveCover } from "../core/covers.mjs";
 export { EDITS, match } from "../core/edits.mjs";
+
+// POST /api/reading: fetch an article's title, source and cover, download the cover next to the board's data, and put
+// the entry at the top of extras.readingList. The same URL twice replaces the old entry (newest version, on top).
+// The fetch happens before mutate: mutate runs one synchronous transaction against SQLite.
+function readingURL(raw) {
+  const url = String(raw ?? "").trim();
+  if (!url) throw L.fail(400, "reading 需要 url");
+  if (url.length > 4096) throw L.fail(400, `链接太长（最多 4096 字符）：${url.slice(0, 80)}…`);
+  let parsed;
+  try { parsed = new URL(url); } catch { throw L.fail(400, `需要一个合法的 http(s) 链接：${url}`); }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.hostname) {
+    throw L.fail(400, `需要一个 http(s) 链接：${url}`);
+  }
+  return url;
+}
+
+async function addReading(body, actor) {
+  const url = readingURL(body?.url);
+  let page;
+  try {
+    page = await fetchPage(url);
+  } catch (err) {
+    throw L.fail(502, err.message);
+  }
+  const title = String(body?.title ?? "").trim() || titleOf(page);
+  if (!title) throw L.fail(400, `这个页面里找不到标题：${url}`);
+  let cover = "";
+  const image = coverOf(page);
+  if (image) {
+    try {
+      const bytes = await fetchImage(image);
+      cover = saveCover(bytes);
+    } catch {
+      // A missing cover does not refuse the link: the entry still lists, just without a picture.
+      cover = "";
+    }
+  }
+  const entry = { url, title, cover, source: sourceOf(page, url), addedAt: new Date().toISOString() };
+  return L.mutate((doc) => {
+    const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+    const rest = list.filter((e) => e?.url !== url);
+    return L.patchExtras(doc, { readingList: [entry, ...rest] });
+  }, actor);
+}
+addReading.needsBody = true;
 
 export const HANDLERS = {
   "GET /api/health": () => ({ ok: true }),
   "GET /api/todo": () => L.load(),
+  "POST /api/reading": addReading,
   // Canvas assignment sync: the state of the last run; read Canvas once and merge it in (only one run at a time: clicking again
   // gets the result of the same run)
   "GET /api/canvas": async () => ({ ...(await readState()), running: syncing() }),

@@ -51,12 +51,15 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && path.startsWith("/covers/")) return serveCovers(res, path.slice("/covers".length), "max-age=86400");
     if (req.method === "GET" && !path.startsWith("/api/")) return serveWeb(res, path, path.startsWith("/fonts/") ? "max-age=86400" : undefined);
 
+    const actor = ACTORS.has(req.headers["x-actor"]) ? req.headers["x-actor"] : "board";
     const h = match(HANDLERS, req.method, path);
-    if (h) return send(res, 200, await h.fn());
+    if (h) {
+      const handlerBody = h.fn.needsBody ? await readBody(req) : {};
+      return send(res, 200, await h.fn(handlerBody, actor));
+    }
     const e = match(EDITS, req.method, path);
     if (!e) return send(res, 404, { error: "not found" });
     const body = await readBody(req);
-    const actor = ACTORS.has(req.headers["x-actor"]) ? req.headers["x-actor"] : "board";
     const doc = await mutate((d) => e.fn(d, body, e.id), actor);
     return send(res, 200, normalize(doc)); // re-sort, in case sections or cards were moved
   } catch (err) {

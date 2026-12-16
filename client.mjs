@@ -27,15 +27,26 @@ export function createClient({ url = process.env.TODO_URL, passwordFile = proces
   const base = url.replace(/\/+$/, "");
 
   /** Calls the API once. On error, err.status is the HTTP status code (absent when the server cannot be reached) */
-  async function request(method, path, body) {
+  async function request(method, path, body, options = {}) {
+    const timeout = options.timeoutMs ?? timeoutMs;
     const headers = { "x-actor": actor };
     if (password) headers.authorization = `Bearer ${password}`;
     if (body !== undefined) headers["content-type"] = "application/json";
     let r;
     try {
-      r = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      r = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
     } catch (e) {
-      throw new Error(`连不上 ${base}（${e.cause?.code ?? e.name ?? "网络错误"}）`);
+      const code = e.cause?.code ?? e.name ?? "网络错误";
+      const timedOut = e.name === "TimeoutError" || code === "ETIMEDOUT"
+        || code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_HEADERS_TIMEOUT";
+      if (timedOut) {
+        const label = timeout >= 1000 ? `${Math.round(timeout / 1000)} 秒` : `${timeout} 毫秒`;
+        throw Object.assign(
+          new Error(`看板响应超时（${label}）`),
+          { timeout: true, code: "TIMEOUT" }
+        );
+      }
+      throw new Error(`连不上 ${base}（${code}）`);
     }
     const text = await r.text();
     let j;

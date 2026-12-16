@@ -138,10 +138,14 @@ function readingEntry(e) {
   const url = String(e.url ?? "").trim();
   const title = String(e.title ?? "").trim();
   if (!url || !title) return null;
+  const rawCover = String(e.cover ?? "").trim();
+  const cover = rawCover === "" || (rawCover.startsWith("/covers/") && rawCover.length > "/covers/".length && !rawCover.includes(".."))
+    ? rawCover
+    : "";
   return {
     url,
     title,
-    cover: String(e.cover ?? "").trim(),
+    cover,
     source: String(e.source ?? "").trim(),
     addedAt: String(e.addedAt ?? "").trim(),
   };

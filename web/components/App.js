@@ -1,5 +1,5 @@
 import { html, useState, useEffect, useRef } from "../vendor/preact-htm.js";
-import { Ctx } from "./ctx.js";
+import { Ctx, viewFromHash } from "./ctx.js";
 import { useDoc } from "./useDoc.js";
 import { actions } from "../lib/api.js";
 import { applyTheme } from "../lib/theme.js";
@@ -24,7 +24,7 @@ import { Popover } from "./Popover.js";
 // The whole board: the data (useDoc), transient page state (ui, the open popover, the toast at the bottom) and the blocks
 // from top to bottom. These reach the components through Ctx (see ctx.js for what each one is)
 export function App() {
-  const [ui, setUiState] = useState({ editMode: false, editing: null, adding: null, settings: false, detail: null, locate: null, view: "board", projectFocus: null });
+  const [ui, setUiState] = useState({ editMode: false, editing: null, adding: null, settings: false, detail: null, locate: null, view: viewFromHash(), projectFocus: null });
   const [pop, setPop] = useState(null);
   // A closed popover stays a moment longer to animate out (the menu fades, the sheet slides down); it cannot be clicked then
   const [shownPop, popLeaving] = useLingering(pop, reducedMotion() ? 0 : 220);

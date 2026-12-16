@@ -4,8 +4,8 @@ import { useBoard } from "./ctx.js";
 // The reading list: articles you meant to read, with the cover the article itself shows.
 //
 // The entries live in doc.extras.readingList (a link, a title and a cover path the board serves). Nothing here is
-// fetched from the article again: the CLI downloaded the cover when the link was added, so this page only draws what
-// the board already has.
+// fetched from the article again: the board fetched the title and cover through POST /api/reading when the link was
+// added, so this page only draws what the board already has.
 
 export function ReadingView() {
   const { doc } = useBoard();

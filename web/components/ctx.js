@@ -14,3 +14,8 @@ import { createContext, useContext } from "../vendor/preact-htm.js";
 //                  "recently done")
 export const Ctx = createContext(null);
 export const useBoard = () => useContext(Ctx);
+
+// The address bar can pick a view on a fresh load: #reading opens the reading list, anything else the board.
+export function viewFromHash(hash = typeof location === "undefined" ? "" : location.hash) {
+  return hash === "#reading" ? "reading" : "board";
+}

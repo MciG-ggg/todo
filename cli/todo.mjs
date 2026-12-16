@@ -8,11 +8,23 @@ import { dueInfo } from "../web/lib/due.js";
 import { ago, dur, hoursSince } from "../web/lib/time.js";
 import { cardName } from "../web/lib/model.js";
 import { projectsOf } from "../web/lib/projects.js";
-import { fetchPage, fetchImage, titleOf, coverOf, sourceOf } from "../core/reading.mjs";
-import { saveCover } from "../core/covers.mjs";
 
 const DEFAULT_URL = "http://127.0.0.1:4404";
 const DEFAULT_ACTOR = "assistant";
+const BOARD_START_HINT = "launchctl kickstart -k gui/$(id -u)/local.todo.board";
+const REGULAR_TIMEOUT_MS = 15_000;
+const READ_TIMEOUT_MS = 60_000;
+
+// A board request that tells the caller how to start the service when it is not running. A response error (with an
+// HTTP status) is passed through as is; only a connection failure gets the launchd hint.
+async function boardRequest(send) {
+  try {
+    return await send();
+  } catch (e) {
+    if (!e || typeof e.status === "number" || e.timeout) throw e;
+    throw new Error(`${e.message}；看板服务没起的话先运行：${BOARD_START_HINT}`);
+  }
+}
 const PRIORITY_LABEL = { high: "高", medium: "中", low: "低" };
 
 const GLOBAL_OPTIONS = new Set(["json", "actor", "url", "password-file", "no-color", "help"]);
@@ -611,31 +623,23 @@ const COMMANDS = {
       const url = pos.join(" ").trim();
       if (!url) throw new Error("read 需要一个链接：todo read <url>");
       if (!/^https?:\/\//i.test(url)) throw new Error(`read 需要一个 http(s) 链接：${url}`);
-      const page = await fetchPage(url);
-      const title = opts.title || titleOf(page);
-      if (!title) throw new Error(`这个页面里找不到标题：${url}`);
-      let cover = "";
-      const image = coverOf(page);
-      if (image) {
+      const body = opts.title ? { url, title: opts.title } : { url };
+      const timeoutMs = Number(process.env.TODO_CLI_TIMEOUT_MS) || READ_TIMEOUT_MS;
+      const doc = L.normalize(await boardRequest(async () => {
         try {
-          const { bytes, type } = await fetchImage(image);
-          cover = saveCover(bytes, type);
+          return await client.request("POST", "/api/reading", body, { timeoutMs });
         } catch (e) {
-          // A missing cover is not a reason to refuse the link: the entry still lists, just without a picture
-          if (process.env.TODO_DEBUG) err(`封面没抓到：${e.message}`);
-          cover = "";
+          if (!e?.timeout) throw e;
+          throw Object.assign(
+            new Error(`${e.message}；可能还在抓取文章，请稍后刷新阅读清单`),
+            { timeout: true, code: "TIMEOUT" }
+          );
         }
-      }
-      const entry = { url, title, cover, source: sourceOf(page, url), addedAt: new Date().toISOString() };
-      const doc0 = await client.getDoc();
-      const list = Array.isArray(doc0.extras?.readingList) ? doc0.extras.readingList : [];
-      // The same link twice is one entry: the newest version of it, at the top
-      const rest = list.filter((e) => e.url !== url);
-      const doc = L.normalize(await client.request("PATCH", "/api/extras", { readingList: [entry, ...rest] }));
-      const saved = doc.extras?.readingList?.[0];
+      }));
+      const saved = doc.extras?.readingList?.find((e) => e.url === url) ?? doc.extras?.readingList?.[0];
       return {
         doc, items: [],
-        human: () => out(`已加入阅读清单：${saved?.title ?? title}${saved?.cover ? "（有封面）" : "（无封面）"}`),
+        human: () => out(`已加入阅读清单：${saved?.title ?? url}${saved?.cover ? "（有封面）" : "（无封面）"}`),
       };
     },
   },
@@ -643,7 +647,7 @@ const COMMANDS = {
   reads: {
     options: [],
     run: async ({ client }) => {
-      const doc = await client.getDoc();
+      const doc = await boardRequest(() => client.getDoc());
       const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
       return {
         doc, items: [],
@@ -692,6 +696,7 @@ async function main() {
     url: opts.url ?? process.env.TODO_URL ?? DEFAULT_URL,
     passwordFile: opts["password-file"] ?? process.env.TODO_PASSWORD_FILE,
     actor: opts.actor ?? process.env.TODO_ACTOR ?? DEFAULT_ACTOR,
+    timeoutMs: Number(process.env.TODO_CLI_TIMEOUT_MS) || REGULAR_TIMEOUT_MS,
   });
 
   try {

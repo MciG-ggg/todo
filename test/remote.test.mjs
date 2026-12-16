@@ -137,3 +137,27 @@ test("client: a wrong password is an error; when the server is unreachable the r
   assert.match(s, /副本里的/);
   await assert.rejects(off.set({ item: "甲", note: "x" }), /连不上/);
 });
+
+test("client: request supports a per-call timeout override and the default timeout message is neutral", async () => {
+  const slow = http.createServer((_req, res) => {
+    const timer = setTimeout(() => {
+      if (res.destroyed) return;
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    }, 200);
+    timer.unref();
+  });
+  await new Promise((resolve) => slow.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${slow.address().port}`;
+  try {
+    const c = createClient({ url: base, timeoutMs: 30 });
+    await assert.rejects(
+      c.request("GET", "/api/todo"),
+      (e) => e.timeout && /看板响应超时（30 毫秒）/.test(e.message) && !/抓取文章/.test(e.message)
+    );
+    assert.deepEqual(await c.request("GET", "/api/todo", undefined, { timeoutMs: 1000 }), {});
+  } finally {
+    slow.closeAllConnections?.();
+    await new Promise((resolve) => slow.close(resolve));
+  }
+});

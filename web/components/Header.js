@@ -6,6 +6,14 @@ import { ago, today } from "../lib/time.js";
 export function Header() {
   const { doc, ui, setUi, reload, toast } = useBoard();
   const [floating, setFloating] = useState(() => scrollY > 20);
+  // Keep the address bar in step with the view: #reading opens the list on a fresh load.
+  const go = (view) => {
+    setUi({ view });
+    if (typeof location !== "undefined" && typeof history !== "undefined") {
+      const hash = view === "reading" ? "#reading" : "";
+      history.replaceState(null, "", `${location.pathname}${location.search}${hash}`);
+    }
+  };
   useEffect(() => {
     let raf = 0;
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; setFloating(scrollY > 20); }); };
@@ -19,9 +27,9 @@ export function Header() {
     <div class="grow"></div>
     <span class="hdr-meta">${today()} · ${ago(doc.updatedAt)}更新</span>
     <span class="seg viewseg">
-      <button class=${ui.view === "projects" ? "" : "on"} onClick=${() => setUi({ view: "board" })}>看板</button>
-      <button class=${ui.view === "projects" ? "on" : ""} onClick=${() => setUi({ view: "projects" })}>项目</button>
-      <button class=${ui.view === "reading" ? "on" : ""} onClick=${() => setUi({ view: "reading" })}>阅读</button>
+      <button class=${ui.view === "board" ? "on" : ""} onClick=${() => go("board")}>看板</button>
+      <button class=${ui.view === "projects" ? "on" : ""} onClick=${() => go("projects")}>项目</button>
+      <button class=${ui.view === "reading" ? "on" : ""} onClick=${() => go("reading")}>阅读</button>
     </span>
     <button class=${`tbtn edit-btn ${ui.editMode ? "on" : ""}`}
       onClick=${() => setUi((u) => ({ editMode: !u.editMode, editing: null, adding: null }))}>${ui.editMode ? "完成编辑" : "编辑布局"}</button>

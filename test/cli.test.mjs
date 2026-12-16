@@ -3,16 +3,19 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startServer } from "./helpers.mjs";
+import { freePort, startServer } from "./helpers.mjs";
+import { startReadingFixture } from "./reading-fixture.mjs";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "cli", "todo.mjs");
 let srv;
 
-function run(args) {
+function run(args, { url = srv.base, env = {} } = {}) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [CLI, ...args, "--url", srv.base], { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(process.execPath, [CLI, ...args, "--url", url], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
     let out = "", err = "";
     p.stdout.on("data", (s) => (out += s));
     p.stderr.on("data", (s) => (err += s));
@@ -133,4 +136,90 @@ test("project：set 给条目挂上项目，list --project 只留下这个项目
   const h = await run(["projects", "--no-color"]);
   assert.equal(h.code, 0, h.err);
   assert.match(h.out, /看板/);
+});
+
+test("read：走服务端 POST /api/reading；reads 从 GET /api/todo 看到同一条", async () => {
+  const fixture = await startReadingFixture();
+  try {
+    const url = fixture.post("cli");
+    const j = asJson(await run(["read", url, "--json"]));
+    assert.equal(j.ok, true);
+    assert.equal(j.command, "read");
+
+    const todo = await (await fetch(`${srv.base}/api/todo`)).json();
+    const entry = todo.extras.readingList.find((e) => e.url === url);
+    assert.ok(entry, "the link is in extras.readingList");
+    assert.equal(entry.title, "CLI 加的文章");
+    assert.equal(entry.source, "测试站");
+    assert.match(entry.cover, /^\/covers\/[0-9a-f]{20}\.png$/);
+    assert.equal(entry.cover.startsWith("/covers/"), true);
+
+    const h = await run(["read", url, "--no-color"]);
+    assert.equal(h.code, 0, h.err);
+    assert.match(h.out, /已加入阅读清单：CLI 加的文章（有封面）/);
+
+    const reads = await run(["reads", "--no-color"]);
+    assert.equal(reads.code, 0, reads.err);
+    assert.match(reads.out, /CLI 加的文章/);
+    assert.match(reads.out, /测试站/);
+    assert.match(reads.out, new RegExp(url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("read：非 http(s) 链接在 CLI 就被拒；抓不到标题时服务端报错", async () => {
+  const ftp = await run(["read", "ftp://example.com/a"]);
+  assert.equal(ftp.code, 1);
+  assert.match(ftp.err, /http\(s\)/);
+
+  const fixture = await startReadingFixture();
+  try {
+    const r = await run(["read", fixture.post("untitled")]);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /找不到标题/);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("看板服务没起：read/reads 报明确错误并提示 launchctl kickstart", async () => {
+  const dead = `http://127.0.0.1:${await freePort()}`;
+  for (const args of [["read", "http://127.0.0.1:9/x"], ["reads"]]) {
+    const r = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [CLI, ...args, "--url", dead], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "", err = "";
+      p.stdout.on("data", (s) => (out += s));
+      p.stderr.on("data", (s) => (err += s));
+      p.on("close", (code) => resolve({ code, out, err }));
+    });
+    assert.equal(r.code, 1, `${args[0]} must fail when the board is down`);
+    assert.match(r.err, /launchctl kickstart -k gui\/\$\(id -u\)\/local\.todo\.board/);
+  }
+});
+
+test("看板响应超时：普通命令用中性文案，read 才说明可能还在抓取文章，都不提示 launchctl kickstart", async () => {
+  const slow = createServer((_req, _res) => {});
+  await new Promise((resolve) => slow.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${slow.address().port}`;
+  try {
+    for (const args of [["list"], ["reads"], ["read", "https://example.com/a"]]) {
+      const r = await run(args, { url, env: { TODO_CLI_TIMEOUT_MS: "150" } });
+      assert.equal(r.code, 1, `${args[0]} must fail on timeout`);
+      assert.match(r.err, /看板响应超时/);
+      if (args[0] === "read") assert.match(r.err, /可能还在抓取文章/);
+      else assert.doesNotMatch(r.err, /抓取文章/);
+      assert.doesNotMatch(r.err, /launchctl kickstart/);
+      assert.doesNotMatch(r.err, /看板服务没起/);
+    }
+  } finally {
+    slow.closeAllConnections?.();
+    await new Promise((resolve) => slow.close(resolve));
+  }
+});
+
+test("CLI 不再自己抓取：没有 core/reading 或 core/covers 的引用", async () => {
+  const source = await readFile(CLI, "utf8");
+  assert.doesNotMatch(source, /core\/reading\.mjs|core\/covers\.mjs/);
+  assert.doesNotMatch(source, /\b(fetchPage|fetchImage|saveCover|titleOf|coverOf|sourceOf)\b/);
 });

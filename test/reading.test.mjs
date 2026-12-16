@@ -1,0 +1,202 @@
+// POST /api/reading and the #reading web deep link.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { startServer } from "./helpers.mjs";
+import { COVER_BYTES, COVER_GIF_BYTES, startReadingFixture } from "./reading-fixture.mjs";
+import { coverExt } from "../core/covers.mjs";
+
+let srv;
+let fixture;
+
+const req = async (method, path, body, headers = {}) => {
+  const r = await fetch(srv.base + path, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, body: await r.json() };
+};
+const readingList = async () => (await req("GET", "/api/todo")).body.extras?.readingList ?? [];
+
+before(async () => {
+  fixture = await startReadingFixture();
+  srv = await startServer({ data: { sections: [], groups: [], items: [] } });
+});
+after(async () => {
+  srv?.stop();
+  await fixture?.close();
+});
+
+test("POST /api/reading 新增：抓标题、来源、封面落盘，条目进 extras.readingList", async () => {
+  const url = fixture.post("a");
+  const before = (await req("GET", "/api/todo")).body.rev;
+  const { status, body } = await req("POST", "/api/reading", { url }, { "x-actor": "codex" });
+
+  assert.equal(status, 200);
+  assert.ok(body.rev > before);
+  const entry = body.extras.readingList[0];
+  assert.equal(entry.url, url);
+  assert.equal(entry.title, "第一篇");
+  assert.equal(entry.source, "示例站");
+  assert.match(entry.cover, /^\/covers\/[0-9a-f]{20}\.png$/);
+  assert.ok(Date.parse(entry.addedAt));
+
+  const doc = await req("GET", "/api/todo");
+  assert.deepEqual(doc.body.extras.readingList, body.extras.readingList, "GET /api/todo sees the same entry");
+
+  const cover = await fetch(srv.base + entry.cover);
+  assert.equal(cover.status, 200);
+  assert.equal(cover.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await cover.arrayBuffer()), COVER_BYTES);
+
+  const log = srv.log().at(-1);
+  assert.equal(log.actor, "codex");
+  assert.equal(log.op, "extras");
+});
+
+test("同一 URL 再抓一次：替换旧条目并置顶；别的 URL 保留", async () => {
+  await req("POST", "/api/reading", { url: fixture.post("b") });
+  let list = await readingList();
+  assert.deepEqual(list.map((e) => e.title), ["第二篇", "第一篇"]);
+
+  fixture.setTitle("a", "第一篇（更新）");
+  const r = await req("POST", "/api/reading", { url: fixture.post("a") });
+  assert.equal(r.status, 200);
+  list = r.body.extras.readingList;
+  assert.deepEqual(list.map((e) => e.title), ["第一篇（更新）", "第二篇"], "same URL replaced and on top");
+  assert.equal(list.filter((e) => e.url === fixture.post("a")).length, 1, "no duplicate for the same URL");
+});
+
+test("抓不到标题或抓取失败要报错，不静默跳过；封面抓不到不影响加入", async () => {
+  const untitled = await req("POST", "/api/reading", { url: fixture.post("untitled") });
+  assert.equal(untitled.status, 400);
+  assert.match(untitled.body.error, /找不到标题/);
+
+  const boom = await req("POST", "/api/reading", { url: fixture.post("boom") });
+  assert.equal(boom.status, 502);
+  assert.match(boom.body.error, /HTTP 500/);
+
+  const badCover = await req("POST", "/api/reading", { url: fixture.post("bad-cover") });
+  assert.equal(badCover.status, 200);
+  const entry = badCover.body.extras.readingList.find((e) => e.url === fixture.post("bad-cover"));
+  assert.equal(entry.title, "没有封面的文章");
+  assert.equal(entry.cover, "");
+});
+
+test("非 http(s) 链接和缺少 url 被拒", async () => {
+  const ftp = await req("POST", "/api/reading", { url: "ftp://example.com/a" });
+  assert.equal(ftp.status, 400);
+  assert.match(ftp.body.error, /http\(s\)/);
+
+  const empty = await req("POST", "/api/reading", { url: "   " });
+  assert.equal(empty.status, 400);
+
+  const missing = await req("POST", "/api/reading", {});
+  assert.equal(missing.status, 400);
+  assert.match(missing.body.error, /url/);
+});
+
+test("URL 校验：畸形、非 http(s) 和超过 4096 字符的链接都在参数边界返回 400", async () => {
+  for (const url of ["https://", "http://", "ftp://example.com/a", "javascript:alert(1)", "not a url"]) {
+    const r = await req("POST", "/api/reading", { url });
+    assert.equal(r.status, 400, `${url} must be rejected before fetching`);
+  }
+  const long = await req("POST", "/api/reading", { url: `https://example.com/${"a".repeat(4100)}` });
+  assert.equal(long.status, 400);
+  assert.match(long.body.error, /太长/);
+});
+
+test("响应体上限：页面超过 10 MB 报 502；封面超过 10 MB 降级成无封面", async () => {
+  const page = await req("POST", "/api/reading", { url: `${fixture.base}/huge-page` });
+  assert.equal(page.status, 502);
+  assert.match(page.body.error, /页面太大/);
+
+  const image = await req("POST", "/api/reading", { url: fixture.post("huge-image") });
+  assert.equal(image.status, 200);
+  const entry = image.body.extras.readingList.find((e) => e.url === fixture.post("huge-image"));
+  assert.equal(entry.title, "超大封面");
+  assert.equal(entry.cover, "");
+});
+
+test("封面按魔数嗅探：GIF 能服务，伪装 content-type 的 PNG 仍保存，未知字节拒绝存盘", async () => {
+  assert.equal(coverExt(COVER_BYTES), ".png");
+  assert.equal(coverExt(COVER_GIF_BYTES), ".gif");
+  assert.equal(coverExt(Buffer.from("not an image")), "");
+
+  const gif = await req("POST", "/api/reading", { url: fixture.post("gif") });
+  assert.equal(gif.status, 200);
+  const gifEntry = gif.body.extras.readingList.find((e) => e.url === fixture.post("gif"));
+  assert.match(gifEntry.cover, /^\/covers\/[0-9a-f]{20}\.gif$/);
+  const gifRes = await fetch(srv.base + gifEntry.cover);
+  assert.equal(gifRes.status, 200);
+  assert.equal(gifRes.headers.get("content-type"), "image/gif");
+  assert.deepEqual(Buffer.from(await gifRes.arrayBuffer()), COVER_GIF_BYTES);
+
+  const disguised = await req("POST", "/api/reading", { url: fixture.post("disguised") });
+  assert.equal(disguised.status, 200);
+  const disguisedEntry = disguised.body.extras.readingList.find((e) => e.url === fixture.post("disguised"));
+  assert.match(disguisedEntry.cover, /^\/covers\/[0-9a-f]{20}\.png$/);
+  assert.equal((await fetch(srv.base + disguisedEntry.cover)).status, 200);
+
+  const invalid = await req("POST", "/api/reading", { url: fixture.post("invalid-cover") });
+  assert.equal(invalid.status, 200);
+  const invalidEntry = invalid.body.extras.readingList.find((e) => e.url === fixture.post("invalid-cover"));
+  assert.equal(invalidEntry.cover, "");
+  const covers = join(srv.dir, "covers");
+  const files = existsSync(covers) ? readdirSync(covers) : [];
+  assert.equal(files.some((name) => name.endsWith(".bin")), false, "unknown image bytes must not leave a .bin file");
+});
+
+test("数据层只保留空串或 /covers/ 相对路径的 cover，拒绝远程热链和目录穿越", async () => {
+  const r = await req("PATCH", "/api/extras", {
+    readingList: [
+      { url: "https://example.com/ok", title: "ok", cover: "/covers/a.jpg" },
+      { url: "https://example.com/remote", title: "remote", cover: "https://img.example.com/a.jpg" },
+      { url: "https://example.com/traversal", title: "trav", cover: "/covers/../secret.jpg" },
+      { url: "https://example.com/blank", title: "blank", cover: "" },
+      { url: "https://example.com/noslash", title: "noslash", cover: "covers/a.jpg" },
+    ],
+  });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.extras.readingList.map((e) => e.cover), ["/covers/a.jpg", "", "", "", ""]);
+});
+
+test("POST /api/canvas/sync 不读取/解析不相关的请求体，不会因非 JSON body 变成 400", async () => {
+  const r = await fetch(srv.base + "/api/canvas/sync", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "not json",
+  });
+  assert.notEqual(r.status, 400);
+  const body = await r.json();
+  assert.doesNotMatch(body.error ?? "", /JSON/);
+});
+
+test("启用 TODO_PASSWORD 时 /covers/ 需要鉴权，Bearer 才能取封面", async () => {
+  const locked = await startServer({ env: { TODO_PASSWORD: "pw-only-for-this-test" }, data: { sections: [], groups: [], items: [] } });
+  try {
+    const add = await fetch(locked.base + "/api/reading", {
+      method: "POST",
+      headers: { authorization: "Bearer pw-only-for-this-test", "content-type": "application/json" },
+      body: JSON.stringify({ url: fixture.post("a") }),
+    });
+    assert.equal(add.status, 200);
+    const doc = await add.json();
+    const entry = doc.extras.readingList[0];
+    assert.equal((await fetch(locked.base + entry.cover)).status, 401);
+    const ok = await fetch(locked.base + entry.cover, { headers: { authorization: "Bearer pw-only-for-this-test" } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("content-type"), "image/png");
+  } finally {
+    locked.stop();
+  }
+});
+
+test("网页深链：#reading 打开阅读视图", async () => {
+  const { viewFromHash } = await import("../web/components/ctx.js");
+  assert.equal(viewFromHash("#reading"), "reading");
+  assert.equal(viewFromHash(""), "board");
+  assert.equal(viewFromHash("#projects"), "board");
+});
