@@ -37,8 +37,9 @@ async function addReading(body, actor) {
   const title = String(body?.title ?? "").trim() || titleOf(page);
   if (!title) throw L.fail(400, `这个页面里找不到标题：${url}`);
   let cover = "";
-  // arXiv's abs page offers its site logo as og:image: that is not the paper's cover, so the entry has no picture.
-  const image = article.viaAbs ? "" : coverOf(page, article.url);
+  // arXiv's abs page offers its site logo as og:image: that is arXiv's logo, not the paper's cover, but a picture is
+  // better than an empty card, so it is kept.
+  const image = coverOf(page, article.url);
   if (image) {
     try {
       const bytes = await fetchImage(image);

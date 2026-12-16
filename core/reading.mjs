@@ -215,13 +215,12 @@ export async function fetchPage(url, timeoutMs = 20_000) {
 /** The article behind a link: its HTML and the URL the HTML came from.
  *
  * An arXiv PDF link is answered by its abs page: the PDF carries no title we can read, and downloading several
- * megabytes of PDF only to find that out is wasteful. `viaAbs` says the page came from that swap, so the caller
- * knows the og:image it found is arXiv's site logo and not the paper's cover. */
+ * megabytes of PDF only to find that out is wasteful. */
 export async function fetchArticle(url, timeoutMs = 20_000) {
   const abs = absUrlFor(url);
   const pageUrl = abs ?? url;
   const html = await fetchPage(pageUrl, timeoutMs);
-  return { html, url: pageUrl, viaAbs: Boolean(abs) };
+  return { html, url: pageUrl };
 }
 
 /** Downloads an image and returns its bytes */
