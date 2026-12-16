@@ -21,6 +21,7 @@ import { scheduleSync } from "./canvas-sync.mjs";
 import { createAuth, handleAuth } from "./server/auth.mjs";
 import { send, readBody, serveDir } from "./server/http.mjs";
 import { HANDLERS, EDITS, match } from "./server/routes.mjs";
+import { coversDir } from "./core/covers.mjs";
 
 const PORT = Number(process.env.TODO_PORT ?? 4404);
 const HOST = "127.0.0.1";
@@ -36,6 +37,8 @@ const AUTH = createAuth({ title: async () => (await load()).theme?.title || "ToD
 const ACTORS = new Set(["pi", "canvas-sync", "assistant", "alma", "codex", "claude", "dsh", "herdr"]);
 // Frontend: Preact + htm as plain ES modules, no build step. The fonts are files in web/fonts/ and are served from there too
 const serveWeb = serveDir(join(dirname(fileURLToPath(import.meta.url)), "web"));
+// The reading list's cover images: fetched files next to the board's data, not part of the source
+const serveCovers = serveDir(coversDir());
 
 const server = createServer(async (req, res) => {
   try {
@@ -45,6 +48,7 @@ const server = createServer(async (req, res) => {
     }
     const url = new URL(req.url, `http://${HOST}:${PORT}`), path = url.pathname;
     if (AUTH && (await handleAuth(AUTH, req, res, url))) return;
+    if (req.method === "GET" && path.startsWith("/covers/")) return serveCovers(res, path.slice("/covers".length), "max-age=86400");
     if (req.method === "GET" && !path.startsWith("/api/")) return serveWeb(res, path, path.startsWith("/fonts/") ? "max-age=86400" : undefined);
 
     const h = match(HANDLERS, req.method, path);

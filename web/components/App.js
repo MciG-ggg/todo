@@ -15,6 +15,7 @@ import { SectionBlock, AddSection, shownSections } from "./Section.js";
 import { DoneBlock } from "./Done.js";
 import { Goals } from "./Goals.js";
 import { ProjectsView } from "./Projects.js";
+import { ReadingView } from "./Reading.js";
 import { Toc } from "./Toc.js";
 import { Settings } from "./Settings.js";
 import { Detail } from "./Detail.js";
@@ -64,8 +65,11 @@ export function App() {
   if (!doc) return html`<main><div class="container"><div class="card" style="margin-top:40px">${err ? `读不到数据：${err}` : "加载中……"}</div></div></main>`;
   const t = doc.theme || {};
   const byProject = ui.view === "projects";
-  // The two views: the board as it is, and the same items grouped by project
-  const body = byProject
+  const byReading = ui.view === "reading";
+  // The three views: the board as it is, the same items grouped by project, and the reading list
+  const body = byReading
+    ? [html`<${ReadingView} key="reading" />`]
+    : byProject
     ? [html`<${ProjectsView} key="projects" />`]
     : [
       t.showStats !== false ? html`<${Overview} key="stats" />` : null,

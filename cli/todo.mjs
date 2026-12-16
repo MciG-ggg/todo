@@ -8,6 +8,8 @@ import { dueInfo } from "../web/lib/due.js";
 import { ago, dur, hoursSince } from "../web/lib/time.js";
 import { cardName } from "../web/lib/model.js";
 import { projectsOf } from "../web/lib/projects.js";
+import { fetchPage, fetchImage, titleOf, coverOf, sourceOf } from "../core/reading.mjs";
+import { saveCover } from "../core/covers.mjs";
 
 const DEFAULT_URL = "http://127.0.0.1:4404";
 const DEFAULT_ACTOR = "assistant";
@@ -38,6 +40,8 @@ const HELP = `todo — 看板的命令行前端
   comment <id> "文本"            给条目录评论
   move <id> up|down              在卡片内排序
   rm <id>                        删除
+  read <url>                     把一篇文章加进阅读清单（抓标题和封面）
+  reads                          列出阅读清单
 
 list 的筛选：
   --group <id或标题片段>         --section <id或标题片段>
@@ -598,6 +602,56 @@ const COMMANDS = {
       const it = findOrFail(doc0, pos[0]);
       const doc = L.normalize(await client.request("DELETE", `/api/items/${encodeURIComponent(it.id)}`));
       return { doc, items: [], human: () => out(`已删除：[${it.id}] ${it.title}`) };
+    },
+  },
+
+  read: {
+    options: ["title", "cover"],
+    run: async ({ client, opts, pos }) => {
+      const url = pos.join(" ").trim();
+      if (!url) throw new Error("read 需要一个链接：todo read <url>");
+      if (!/^https?:\/\//i.test(url)) throw new Error(`read 需要一个 http(s) 链接：${url}`);
+      const page = await fetchPage(url);
+      const title = opts.title || titleOf(page);
+      if (!title) throw new Error(`这个页面里找不到标题：${url}`);
+      let cover = "";
+      const image = coverOf(page);
+      if (image) {
+        try {
+          const { bytes, type } = await fetchImage(image);
+          cover = saveCover(bytes, type);
+        } catch (e) {
+          // A missing cover is not a reason to refuse the link: the entry still lists, just without a picture
+          if (process.env.TODO_DEBUG) err(`封面没抓到：${e.message}`);
+          cover = "";
+        }
+      }
+      const entry = { url, title, cover, source: sourceOf(page, url), addedAt: new Date().toISOString() };
+      const doc0 = await client.getDoc();
+      const list = Array.isArray(doc0.extras?.readingList) ? doc0.extras.readingList : [];
+      // The same link twice is one entry: the newest version of it, at the top
+      const rest = list.filter((e) => e.url !== url);
+      const doc = L.normalize(await client.request("PATCH", "/api/extras", { readingList: [entry, ...rest] }));
+      const saved = doc.extras?.readingList?.[0];
+      return {
+        doc, items: [],
+        human: () => out(`已加入阅读清单：${saved?.title ?? title}${saved?.cover ? "（有封面）" : "（无封面）"}`),
+      };
+    },
+  },
+
+  reads: {
+    options: [],
+    run: async ({ client }) => {
+      const doc = await client.getDoc();
+      const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+      return {
+        doc, items: [],
+        human: () => {
+          if (!list.length) { out("阅读清单是空的。"); return; }
+          for (const e of list) out(`${e.title}\n  ${e.url}${e.source ? `\n  ${e.source}` : ""}`);
+        },
+      };
     },
   },
 };

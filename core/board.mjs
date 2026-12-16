@@ -126,5 +126,23 @@ export function patchExtras(doc, b) {
   const next = {};
   if (b.yearGoalsTitle !== undefined) next.yearGoalsTitle = String(b.yearGoalsTitle);
   if (Array.isArray(b.yearGoals)) next.yearGoals = b.yearGoals.map(String).filter((x) => x.trim());
+  if (Array.isArray(b.readingList)) next.readingList = b.readingList.map(readingEntry).filter(Boolean);
   return merge(doc, "extras", next, "extras");
+}
+
+// A reading list entry: a link with a title and a cover image. The cover is a path on this board (/covers/...), not a
+// remote URL, because remote hosts (WeChat in particular) refuse hot-linking. Entries without a title or a link are
+// dropped: they would be cards with nothing on them.
+function readingEntry(e) {
+  if (!e || typeof e !== "object") return null;
+  const url = String(e.url ?? "").trim();
+  const title = String(e.title ?? "").trim();
+  if (!url || !title) return null;
+  return {
+    url,
+    title,
+    cover: String(e.cover ?? "").trim(),
+    source: String(e.source ?? "").trim(),
+    addedAt: String(e.addedAt ?? "").trim(),
+  };
 }

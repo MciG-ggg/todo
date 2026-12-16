@@ -21,6 +21,7 @@ export function Header() {
     <span class="seg viewseg">
       <button class=${ui.view === "projects" ? "" : "on"} onClick=${() => setUi({ view: "board" })}>看板</button>
       <button class=${ui.view === "projects" ? "on" : ""} onClick=${() => setUi({ view: "projects" })}>项目</button>
+      <button class=${ui.view === "reading" ? "on" : ""} onClick=${() => setUi({ view: "reading" })}>阅读</button>
     </span>
     <button class=${`tbtn edit-btn ${ui.editMode ? "on" : ""}`}
       onClick=${() => setUi((u) => ({ editMode: !u.editMode, editing: null, adding: null }))}>${ui.editMode ? "完成编辑" : "编辑布局"}</button>
