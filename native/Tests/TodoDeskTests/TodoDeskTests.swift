@@ -573,6 +573,67 @@ final class TodoDeskTests: XCTestCase {
         XCTAssertEqual(CountMode.today.title, "今天")
         XCTAssertEqual(CountMode.all.title, "全部")
     }
+
+    func testTheBoardViewHasBoardProjectsAndReading() {
+        XCTAssertEqual(BoardView.allCases.map(\.title), ["看板", "项目", "阅读"])
+    }
+}
+
+/// Reading list: the board decodes extras.readingList, clipboard links are picked out, covers resolve on the board.
+final class ReadingTests: XCTestCase {
+    func testBoardDecodesTheReadingList() throws {
+        let json = """
+        {"rev":7,"sections":[],"groups":[],"items":[],"extras":{"readingList":[
+          {"url":"https://example.com/a","title":"一篇文章","cover":"/covers/abc.jpg",
+           "source":"示例站","addedAt":"2026-12-16T00:00:00.000Z"}
+        ]}}
+        """
+        let board = try JSONDecoder().decode(Board.self, from: Data(json.utf8))
+        let list = try XCTUnwrap(board.extras?.readingList)
+        XCTAssertEqual(list.count, 1)
+        let entry = list[0]
+        XCTAssertEqual(entry.id, "https://example.com/a")
+        XCTAssertEqual(entry.title, "一篇文章")
+        XCTAssertEqual(entry.cover, "/covers/abc.jpg")
+        XCTAssertEqual(entry.source, "示例站")
+        XCTAssertEqual(entry.addedAt, "2026-12-16T00:00:00.000Z")
+    }
+
+    func testBoardWithoutReadingListStillDecodes() throws {
+        let json = #"{"rev":1,"sections":[],"groups":[],"items":[],"extras":{"yearGoals":["a"]}}"#
+        let board = try JSONDecoder().decode(Board.self, from: Data(json.utf8))
+        XCTAssertNil(board.extras?.readingList)
+    }
+
+    func testClipboardLinkExtraction() {
+        XCTAssertEqual(
+            ReadingLink.firstHTTPURL(in: "  https://mp.weixin.qq.com/s/abc \n"),
+            "https://mp.weixin.qq.com/s/abc"
+        )
+        XCTAssertEqual(
+            ReadingLink.firstHTTPURL(in: "看看这篇 https://example.com/post?a=1 不错"),
+            "https://example.com/post?a=1"
+        )
+        XCTAssertNil(ReadingLink.firstHTTPURL(in: "剪贴板里没有链接"))
+        XCTAssertNil(ReadingLink.firstHTTPURL(in: "ftp://example.com/x"))
+        XCTAssertNil(ReadingLink.firstHTTPURL(in: "   "))
+        XCTAssertTrue(ReadingLink.isHTTP("http://127.0.0.1:4404/covers/a.jpg"))
+        XCTAssertFalse(ReadingLink.isHTTP("javascript:alert(1)"))
+        XCTAssertFalse(ReadingLink.isHTTP("file:///tmp/a.html"))
+    }
+
+    func testCoverPathResolvesAgainstTheBoardAddress() {
+        let base = URL(string: "http://127.0.0.1:4404")!
+        XCTAssertEqual(
+            ReadingLink.coverURL(for: "/covers/abc.jpg", base: base)?.absoluteString,
+            "http://127.0.0.1:4404/covers/abc.jpg"
+        )
+        XCTAssertNil(ReadingLink.coverURL(for: "https://img.example.com/a.jpg", base: base))
+        XCTAssertNil(ReadingLink.coverURL(for: "/covers/../secret.jpg", base: base))
+        XCTAssertNil(ReadingLink.coverURL(for: "covers/abc.jpg", base: base))
+        XCTAssertNil(ReadingLink.coverURL(for: "", base: base))
+        XCTAssertNil(ReadingLink.coverURL(for: nil, base: base))
+    }
 }
 
 private extension Date {

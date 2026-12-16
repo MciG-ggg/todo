@@ -22,6 +22,23 @@ enum TodayView: String {
     case done
 }
 
+/// What the main window's title bar is showing: the board, the same items grouped by project, or the reading list.
+enum BoardView: String, CaseIterable, Identifiable {
+    case board
+    case projects
+    case reading
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .board: return "看板"
+        case .projects: return "项目"
+        case .reading: return "阅读"
+        }
+    }
+}
+
 /// The short list's filter. It is its own object so changing it redraws only that list,
 /// not the board window, the calendar or the header animation.
 @MainActor
@@ -67,6 +84,7 @@ final class AppState: ObservableObject {
     @Published private(set) var errorText: String?
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isLoading = false
+    @Published private(set) var addingReading = false
     @Published private(set) var completing: Set<String> = []
     /// True while a new item is being sent, so a second Enter does not add it twice.
     @Published private(set) var isAdding = false
@@ -79,8 +97,10 @@ final class AppState: ObservableObject {
     /// Not published on AppState: the list observes this directly.
     let listFilter = ListFilter()
     @Published var page: DesktopPage = .board
-    /// The window shows the board, or the same items grouped by project.
-    @Published var showingProjects = false
+    /// The window shows the board, the same items grouped by project, or the reading list.
+    @Published var boardView: BoardView = .board
+    /// Downloaded covers for the reading list, kept across redraws.
+    let readingCovers = ReadingCoverStore()
     @Published private(set) var statusMenuItem: BoardItem?
     /// Which page the menu opens on. The status pill opens the menu; Edit opens the editor.
     @Published private(set) var statusMenuPage: StatusMenuPage = .menu
@@ -122,6 +142,7 @@ final class AppState: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
     private var boardGeneration = 0
+    private var refreshQueued = false
 
     var boardTitle: String { board?.theme?.title ?? "ToDo" }
 
@@ -177,7 +198,88 @@ final class AppState: ObservableObject {
     }
 
     func toggleProjects() {
-        showingProjects.toggle()
+        boardView = boardView == .projects ? .board : .projects
+    }
+
+    /// The saved articles, newest first.
+    var readingList: [ReadingEntry] {
+        board?.extras?.readingList ?? []
+    }
+
+    enum ReadingOutcome {
+        case added(ReadingEntry)
+        case failed(String)
+    }
+
+    /// Takes the first http(s) link from the clipboard and adds it to the reading list.
+    @discardableResult
+    func addReadingFromClipboard() async -> ReadingOutcome {
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        guard let url = ReadingLink.firstHTTPURL(in: text) else {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = trimmed.isEmpty
+                ? "剪贴板里没有文本或链接"
+                : "剪贴板里没有 http(s) 链接：\(trimmed.prefix(80))"
+            errorText = message
+            actionNotice = nil
+            return .failed(message)
+        }
+        return await addReading(url: url)
+    }
+
+    /// Sends one link to POST /api/reading. The board fetches the title, source and cover; the response is the new board.
+    @discardableResult
+    func addReading(url: String, title: String? = nil) async -> ReadingOutcome {
+        let link = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ReadingLink.isHTTP(link) else {
+            let message = "需要一个 http(s) 链接：\(link)"
+            errorText = message
+            actionNotice = nil
+            return .failed(message)
+        }
+        guard !addingReading else { return .failed("正在添加另一条链接") }
+        addingReading = true
+        boardGeneration += 1
+        isLoading = false
+        let generation = boardGeneration
+        defer {
+            addingReading = false
+            if refreshQueued { refresh() }
+        }
+        do {
+            let board = try await TodoAPI.addReading(url: link, title: title)
+            let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let entry = board.extras?.readingList?.first { $0.url == link }
+                ?? board.extras?.readingList?.first
+                ?? ReadingEntry(url: link, title: trimmedTitle.isEmpty ? link : trimmedTitle)
+            let applies = generation == boardGeneration
+            if applies {
+                refreshQueued = false
+                applyBoard(board)
+                lastUpdated = Date()
+                errorText = nil
+                readingCovers.retryFailed()
+                notifyBoardObservers()
+            } else {
+                refreshQueued = true
+            }
+            let message = "已加入阅读清单：\(entry.title)"
+            actionNotice = message
+            clearNoticeLater()
+            return .added(entry)
+        } catch {
+            if generation == boardGeneration {
+                errorText = error.localizedDescription
+                actionNotice = nil
+            }
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Opens the main window on the reading list.
+    func openReading() {
+        boardView = .reading
+        windowController?.show(page: .board)
     }
 
     /// Test hooks.
@@ -402,7 +504,15 @@ final class AppState: ObservableObject {
     }
 
     func refresh() {
-        guard !isLoading, completing.isEmpty else { return }
+        if addingReading {
+            refreshQueued = true
+            return
+        }
+        guard !isLoading, completing.isEmpty else {
+            if !completing.isEmpty { refreshQueued = true }
+            return
+        }
+        refreshQueued = false
         isLoading = true
         let generation = boardGeneration
         refreshTask = Task { [weak self] in
@@ -448,7 +558,7 @@ final class AppState: ObservableObject {
             } catch {
                 self.errorText = error.localizedDescription
             }
-            self.completing.remove(item.id)
+            self.finishWrite(item.id)
         }
     }
 
@@ -541,7 +651,7 @@ final class AppState: ObservableObject {
             } catch {
                 self.errorText = error.localizedDescription
             }
-            self.completing.remove(item.id)
+            self.finishWrite(item.id)
         }
     }
 
@@ -562,8 +672,13 @@ final class AppState: ObservableObject {
             } catch {
                 self.errorText = error.localizedDescription
             }
-            self.completing.remove(item.id)
+            self.finishWrite(item.id)
         }
+    }
+
+    private func finishWrite(_ itemID: String) {
+        completing.remove(itemID)
+        if refreshQueued { refresh() }
     }
 
     private func clearNoticeLater() {
@@ -579,6 +694,7 @@ final class AppState: ObservableObject {
     private func applyBoard(_ board: Board) {
         noteStrikes(from: self.board, to: board)
         self.board = board
+        readingCovers.sync(with: board.extras?.readingList ?? [])
     }
 
     private func noteStrikes(from old: Board?, to new: Board) {

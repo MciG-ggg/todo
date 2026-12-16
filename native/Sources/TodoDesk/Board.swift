@@ -9,6 +9,49 @@ struct Board: Decodable {
     var items: [BoardItem]
     var places: [BoardPlace]?
     var theme: BoardTheme.ThemeFields?
+    var extras: BoardExtras?
+}
+
+/// The board's extras: the reading list lives here (extras.readingList).
+struct BoardExtras: Decodable {
+    var readingList: [ReadingEntry]?
+
+    private enum CodingKeys: String, CodingKey {
+        case readingList
+    }
+
+    private struct MaybeReading: Decodable {
+        let value: ReadingEntry?
+
+        init(from decoder: Decoder) throws {
+            value = try? ReadingEntry(from: decoder)
+        }
+    }
+
+    /// A bad reading list must not make the whole board undecodable: a non-array becomes nil, and bad entries
+    /// (missing url/title, or blank after trimming) are dropped one by one, like core/board.mjs readingEntry().
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard let items = try? container.decode([MaybeReading].self, forKey: .readingList) else {
+            readingList = nil
+            return
+        }
+        readingList = items.compactMap(\.value).filter { entry in
+            !entry.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+}
+
+/// One article in the reading list. ``cover`` is a path on the board (/covers/<name>), served by the board itself.
+struct ReadingEntry: Decodable, Identifiable, Equatable {
+    var url: String
+    var title: String
+    var cover: String?
+    var source: String?
+    var addedAt: String?
+
+    var id: String { url }
 }
 
 struct BoardPlace: Decodable {

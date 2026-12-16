@@ -24,9 +24,19 @@ enum TodoCredentials {
         }
         return nil
     }
+
+    static func authorize(_ request: inout URLRequest, password: String? = TodoCredentials.password()) {
+        guard let password, !password.isEmpty else { return }
+        request.setValue("Bearer \(password)", forHTTPHeaderField: "Authorization")
+    }
 }
 
 enum TodoAPI {
+    /// The session the app uses; tests replace it with a URLProtocol-backed session.
+    static var session: URLSession = .shared
+    static let regularTimeout: TimeInterval = 8
+    static let readingTimeout: TimeInterval = 60
+
     static func fetch() async throws -> Board {
         try await perform(method: "GET", path: "api/todo", body: nil)
     }
@@ -104,7 +114,27 @@ enum TodoAPI {
         return try await perform(method: "POST", path: "api/items", body: body)
     }
 
-    private static func perform(method: String, path: String, body: [String: Any]?) async throws -> Board {
+    /// Adds an article to the reading list. The board fetches the title, source and cover; a URL that is already in the
+    /// list is replaced and moved to the top. A missing title is an error, a missing cover is not.
+    static func addReading(url: String, title: String? = nil) async throws -> Board {
+        var body: [String: Any] = ["url": url]
+        if let title, !title.isEmpty { body["title"] = title }
+        return try await perform(
+            method: "POST",
+            path: "api/reading",
+            body: body,
+            timeout: readingTimeout,
+            timeoutHint: "可能还在抓取文章；请稍后刷新阅读清单"
+        )
+    }
+
+    private static func perform(
+        method: String,
+        path: String,
+        body: [String: Any]?,
+        timeout: TimeInterval = regularTimeout,
+        timeoutHint: String? = nil
+    ) async throws -> Board {
         var url = TodoCredentials.boardURL()
         for component in path.split(separator: "/") {
             url.appendPathComponent(String(component))
@@ -112,15 +142,34 @@ enum TodoAPI {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.timeoutInterval = 8
-        if let password = TodoCredentials.password() {
-            request.setValue("Bearer \(password)", forHTTPHeaderField: "Authorization")
-        }
+        request.timeoutInterval = timeout
+        TodoCredentials.authorize(&request)
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError {
+            switch error.code {
+            case .timedOut:
+                let base = "看板响应超时（\(Int(timeout)) 秒）"
+                throw TodoError.message(timeoutHint.map { "\(base)，\($0)" } ?? base)
+            case .cannotConnectToHost, .cannotFindHost, .notConnectedToInternet:
+                let port = url.port ?? 4404
+                throw TodoError.message(
+                    "看板没起（\(url.host ?? "127.0.0.1"):\(port)）。启动：launchctl kickstart -k gui/\(getuid())/local.todo.board"
+                )
+            case .networkConnectionLost:
+                throw TodoError.message("连接看板中断：\(error.localizedDescription)")
+            default:
+                throw TodoError.message("连不上看板：\(error.localizedDescription)")
+            }
+        } catch {
+            throw TodoError.message("连不上看板：\(error.localizedDescription)")
+        }
         guard let http = response as? HTTPURLResponse else {
             throw TodoError.message("看板没有返回 HTTP 响应")
         }

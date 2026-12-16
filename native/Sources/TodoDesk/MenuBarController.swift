@@ -9,6 +9,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private var lastClosedAt: Date?
     private var boardToken: ObserverToken?
     private var settingsToken: ObserverToken?
+    /// Tests can observe the result instead of opening a modal alert.
+    var readingOutcomeHandlerForTest: ((AppState.ReadingOutcome) -> Void)?
 
     init(state: AppState) {
         self.state = state
@@ -77,6 +79,18 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         windowItem.target = self
         menu.addItem(windowItem)
 
+        let readingItem = NSMenuItem(title: "阅读清单…", action: #selector(openReading), keyEquivalent: "")
+        readingItem.target = self
+        menu.addItem(readingItem)
+
+        let addReadingItem = NSMenuItem(
+            title: "从剪贴板添加链接…",
+            action: #selector(addReadingFromClipboard),
+            keyEquivalent: ""
+        )
+        addReadingItem.target = self
+        menu.addItem(addReadingItem)
+
         let listItem = NSMenuItem(title: "快速列表", action: #selector(showList), keyEquivalent: "")
         listItem.target = self
         menu.addItem(listItem)
@@ -112,6 +126,42 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     @objc private func openWindow() {
         state.windowController?.show(page: .board)
+    }
+
+    @objc private func openReading() {
+        state.openReading()
+    }
+
+    /// Takes the link in the clipboard, adds it through POST /api/reading, and reports the result in an alert so a
+    /// menu-bar click never fails silently.
+    @objc private func addReadingFromClipboard() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await self.state.addReadingFromClipboard()
+            if let handler = self.readingOutcomeHandlerForTest {
+                handler(outcome)
+            } else {
+                self.presentReadingOutcome(outcome)
+            }
+        }
+    }
+
+    private func presentReadingOutcome(_ outcome: AppState.ReadingOutcome) {
+        let alert = NSAlert()
+        switch outcome {
+        case .added(let entry):
+            alert.alertStyle = .informational
+            alert.messageText = "已加入阅读清单"
+            let source = entry.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            alert.informativeText = source.isEmpty ? entry.title : "\(entry.title)\n\(source)"
+        case .failed(let message):
+            alert.alertStyle = .warning
+            alert.messageText = "没加进去"
+            alert.informativeText = message
+        }
+        alert.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     @objc private func showList() {
@@ -164,5 +214,13 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         lastClosedAt = Date()
     }
 
+    /// Read by the tests: the right-click menu and the status button.
+    func menuForTest() -> NSMenu {
+        buildMenu()
+    }
+
+    var statusButtonForTest: NSStatusBarButton? {
+        statusItem.button
+    }
 
 }

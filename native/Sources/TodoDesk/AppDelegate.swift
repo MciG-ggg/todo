@@ -30,7 +30,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The app's own menu bar (the one in the menu bar at the top of the screen).
-    private func buildMainMenu() {
+    @discardableResult
+    func buildMainMenu() -> NSMenu {
         let mainMenu = NSMenu()
 
         let appItem = NSMenuItem()
@@ -57,10 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windowMenu = NSMenu()
         windowMenu.addItem(withTitle: "看板", action: #selector(showBoardPage), keyEquivalent: "1")
         windowMenu.addItem(withTitle: "设置", action: #selector(openSettings), keyEquivalent: "2")
+        windowMenu.addItem(withTitle: "阅读清单", action: #selector(showReadingPage), keyEquivalent: "3")
         windowItem.submenu = windowMenu
         mainMenu.addItem(windowItem)
 
         NSApp.mainMenu = mainMenu
+        return mainMenu
     }
 
     @objc private func openSettings() {
@@ -73,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showBoardPage() {
         windowController?.show(page: .board)
+    }
+
+    @objc private func showReadingPage() {
+        state?.openReading()
     }
 
     @objc private func openBoard() {

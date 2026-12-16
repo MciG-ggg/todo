@@ -27,6 +27,30 @@ extension BoardItem {
     }
 }
 
+#if DEBUG
+/// Offscreen layout checks read the frames of the popover's fixed bottom sections in the "board" space.
+struct MenuFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+#endif
+
+private extension View {
+    @ViewBuilder
+    func menuFrameProbe(_ name: String) -> some View {
+#if DEBUG
+        background(GeometryReader { geometry in
+            Color.clear.preference(key: MenuFramesKey.self, value: [name: geometry.frame(in: .named("board"))])
+        })
+#else
+        self
+#endif
+    }
+}
+
 struct MenuView: View {
     @ObservedObject var state: AppState
 
@@ -51,8 +75,13 @@ struct MenuView: View {
                 }
             }
             .animation(.easeInOut(duration: 0.18), value: state.actionNotice)
+            .menuFrameProbe("list")
+            Divider()
+            MenuReadingSection(state: state)
+                .menuFrameProbe("reading")
             Divider()
             MenuFooter(state: state)
+                .menuFrameProbe("footer")
         }
         .frame(width: 372, height: 560)
         .background(Color.clear)

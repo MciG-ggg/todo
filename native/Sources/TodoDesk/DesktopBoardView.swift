@@ -34,9 +34,12 @@ struct DesktopBoardView: View {
     private func board(theme: BoardTheme) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: theme.compact ? 26 : 40) {
-                if state.showingProjects {
+                switch state.boardView {
+                case .projects:
                     ProjectsBlock(state: state, theme: theme)
-                } else {
+                case .reading:
+                    DesktopReadingView(state: state)
+                case .board:
                     if theme.showsHero {
                         HeroView(style: theme.heroStyle, mode: theme.mode, height: CGFloat(theme.heroHeight))
                     }
@@ -91,14 +94,15 @@ struct DesktopTitleBar: View {
             Text(state.updatedLabel)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
-            Picker("", selection: $state.showingProjects) {
-                Text("看板").tag(false)
-                Text("项目").tag(true)
+            Picker("", selection: $state.boardView) {
+                ForEach(BoardView.allCases) { view in
+                    Text(view.title).tag(view)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 108)
-            .help("看板，或者按项目看")
+            .frame(width: 170)
+            .help("看板、按项目看，或者阅读清单")
             Button {
                 state.refresh()
             } label: {
