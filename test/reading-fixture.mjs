@@ -4,6 +4,8 @@
 //   /post/untitled      HTML with no title at all
 //   /post/bad-cover     HTML whose og:image returns 404 (the entry still lists, without a cover)
 //   /post/boom          HTTP 500
+//   /post/pdf           a PDF, not an article (the server says so instead of "no title")
+//   /post/rel           og:image as a relative path, to be resolved against the page URL
 //   /cover.png          the cover image bytes
 //   /cover.gif          a GIF cover
 //   /cover-disguised.png  PNG bytes sent as application/octet-stream
@@ -30,6 +32,7 @@ export async function startReadingFixture() {
     ["disguised", { title: "伪装类型图片", source: "示例站", image: "/cover-disguised.png" }],
     ["invalid-cover", { title: "未知图片字节", source: "示例站", image: "/cover-invalid" }],
     ["huge-image", { title: "超大封面", source: "示例站", image: "/huge.png" }],
+    ["rel", { title: "相对封面", source: "示例站", image: "/cover.png", relative: true }],
   ]);
   const escape = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   const streamHuge = (res, prefix, total = HUGE_TOTAL) => {
@@ -78,6 +81,12 @@ export async function startReadingFixture() {
       res.end("boom");
       return;
     }
+    if (path === "/post/pdf") {
+      // A PDF, not an article: the board should say so instead of reading it as text
+      res.writeHead(200, { "content-type": "application/pdf" });
+      res.end(Buffer.from("%PDF-1.7\nnot really a paper\n"));
+      return;
+    }
     if (path === "/post/untitled") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end("<html><body>no title here</body></html>");
@@ -95,7 +104,7 @@ export async function startReadingFixture() {
       "<!doctype html><html><head>" +
         `<meta property="og:title" content="${escape(post.title)}">` +
         `<meta property="og:site_name" content="${escape(post.source)}">` +
-        `<meta property="og:image" content="${base}${post.image}">` +
+        `<meta property="og:image" content="${post.relative ? post.image : base + post.image}">` +
         "</head><body>article</body></html>"
     );
   });

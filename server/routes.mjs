@@ -5,7 +5,7 @@
 // each in one transaction (mutate), records who made the change and returns the whole updated document.
 import * as L from "../lib.mjs";
 import { syncCanvas, syncing, readState } from "../canvas-sync.mjs";
-import { fetchPage, fetchImage, titleOf, coverOf, sourceOf } from "../core/reading.mjs";
+import { absUrlFor, fetchArticle, fetchImage, titleOf, coverOf, sourceOf } from "../core/reading.mjs";
 import { saveCover } from "../core/covers.mjs";
 export { EDITS, match } from "../core/edits.mjs";
 
@@ -26,16 +26,19 @@ function readingURL(raw) {
 
 async function addReading(body, actor) {
   const url = readingURL(body?.url);
-  let page;
+  let article;
   try {
-    page = await fetchPage(url);
+    article = await fetchArticle(url);
   } catch (err) {
-    throw L.fail(502, err.message);
+    // A link that is not an article (a PDF, a binary file) is the caller's problem: 400. A failed fetch is ours: 502.
+    throw L.fail(err.notArticle ? 400 : 502, err.message);
   }
+  const page = article.html;
   const title = String(body?.title ?? "").trim() || titleOf(page);
   if (!title) throw L.fail(400, `这个页面里找不到标题：${url}`);
   let cover = "";
-  const image = coverOf(page);
+  // arXiv's abs page offers its site logo as og:image: that is not the paper's cover, so the entry has no picture.
+  const image = article.viaAbs ? "" : coverOf(page, article.url);
   if (image) {
     try {
       const bytes = await fetchImage(image);
@@ -45,10 +48,12 @@ async function addReading(body, actor) {
       cover = "";
     }
   }
-  const entry = { url, title, cover, source: sourceOf(page, url), addedAt: new Date().toISOString() };
+  const entry = { url, title, cover, source: sourceOf(page, article.url), addedAt: new Date().toISOString() };
   return L.mutate((doc) => {
     const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
-    const rest = list.filter((e) => e?.url !== url);
+    // The same paper twice is one entry: an arXiv PDF link and its abs page are the same paper.
+    const canonical = absUrlFor(url) ?? url;
+    const rest = list.filter((e) => (absUrlFor(e?.url ?? "") ?? e?.url) !== canonical);
     return L.patchExtras(doc, { readingList: [entry, ...rest] });
   }, actor);
 }

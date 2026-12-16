@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { startServer } from "./helpers.mjs";
 import { COVER_BYTES, COVER_GIF_BYTES, startReadingFixture } from "./reading-fixture.mjs";
 import { coverExt } from "../core/covers.mjs";
+import { absUrlFor } from "../core/reading.mjs";
 
 let srv;
 let fixture;
@@ -96,6 +97,36 @@ test("非 http(s) 链接和缺少 url 被拒", async () => {
   const missing = await req("POST", "/api/reading", {});
   assert.equal(missing.status, 400);
   assert.match(missing.body.error, /url/);
+});
+
+test("arXiv 的 PDF 链接映射到 abs 页；别的链接不映射", () => {
+  assert.equal(absUrlFor("https://arxiv.org/pdf/2607.01088"), "https://arxiv.org/abs/2607.01088");
+  assert.equal(absUrlFor("https://arxiv.org/pdf/2607.01088v2"), "https://arxiv.org/abs/2607.01088v2");
+  assert.equal(absUrlFor("https://arxiv.org/pdf/2607.01088.pdf"), "https://arxiv.org/abs/2607.01088");
+  assert.equal(absUrlFor("https://export.arxiv.org/pdf/2607.01088"), "https://arxiv.org/abs/2607.01088");
+  assert.equal(absUrlFor("https://arxiv.org/abs/2607.01088"), null);
+  assert.equal(absUrlFor("https://example.com/pdf/2607.01088"), null);
+  assert.equal(absUrlFor("https://arxiv.org/pdf/notanid"), null);
+  assert.equal(absUrlFor("not a url"), null);
+});
+
+test("PDF 链接：报清楚的错，不是含糊的「找不到标题」", async () => {
+  const { status, body } = await req("POST", "/api/reading", { url: fixture.post("pdf") });
+  assert.equal(status, 400);
+  assert.match(body.error, /PDF/);
+  assert.match(body.error, /网页版地址/);
+});
+
+test("相对路径的 og:image 按页面地址解析，封面照常落盘", async () => {
+  const url = fixture.post("rel");
+  const { status, body } = await req("POST", "/api/reading", { url });
+  assert.equal(status, 200);
+  const entry = body.extras.readingList.find((e) => e.url === url);
+  assert.equal(entry.title, "相对封面");
+  assert.match(entry.cover, /^\/covers\/[0-9a-f]{20}\.png$/);
+  const cover = await fetch(srv.base + entry.cover);
+  assert.equal(cover.status, 200);
+  assert.deepEqual(Buffer.from(await cover.arrayBuffer()), COVER_BYTES);
 });
 
 test("URL 校验：畸形、非 http(s) 和超过 4096 字符的链接都在参数边界返回 400", async () => {
