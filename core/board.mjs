@@ -142,11 +142,13 @@ function readingEntry(e) {
   const cover = rawCover === "" || (rawCover.startsWith("/covers/") && rawCover.length > "/covers/".length && !rawCover.includes(".."))
     ? rawCover
     : "";
+  const readAt = String(e.readAt ?? "").trim();
   return {
     url,
     title,
     cover,
     source: String(e.source ?? "").trim(),
     addedAt: String(e.addedAt ?? "").trim(),
+    ...(readAt ? { readAt } : {}),
   };
 }

@@ -50,8 +50,26 @@ struct ReadingEntry: Decodable, Identifiable, Equatable {
     var cover: String?
     var source: String?
     var addedAt: String?
+    var readAt: String?
 
     var id: String { url }
+    var isRead: Bool { !(readAt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    init(
+        url: String,
+        title: String,
+        cover: String? = nil,
+        source: String? = nil,
+        addedAt: String? = nil,
+        readAt: String? = nil
+    ) {
+        self.url = url
+        self.title = title
+        self.cover = cover
+        self.source = source
+        self.addedAt = addedAt
+        self.readAt = readAt
+    }
 }
 
 struct BoardPlace: Decodable {

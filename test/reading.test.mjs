@@ -75,6 +75,30 @@ test("同一 URL 再抓一次：替换旧条目并置顶；别的 URL 保留", a
   assert.equal(list.filter((e) => e.url === fixture.post("a")).length, 1, "no duplicate for the same URL");
 });
 
+test("POST /api/reading/done 保留条目并写入 readAt；remove 删除；找不到返回 404", async () => {
+  const url = fixture.post("b");
+  const done = await req("POST", "/api/reading/done", { url });
+  assert.equal(done.status, 200);
+  const entry = done.body.extras.readingList.find((e) => e.url === url);
+  assert.ok(entry, "a read entry stays in the data");
+  assert.ok(Number.isFinite(Date.parse(entry.readAt)), "readAt is an ISO timestamp");
+
+  const seen = await req("GET", "/api/todo");
+  assert.equal(seen.body.extras.readingList.find((e) => e.url === url)?.readAt, entry.readAt, "GET /api/todo sees readAt");
+
+  const removed = await req("POST", "/api/reading/remove", { url });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.extras.readingList.some((e) => e.url === url), false, "remove deletes the entry");
+
+  const missing = await req("POST", "/api/reading/remove", { url });
+  assert.equal(missing.status, 404);
+  assert.ok(missing.body.error.includes(url), `error says which link is missing: ${missing.body.error}`);
+
+  const missingDone = await req("POST", "/api/reading/done", { url: "https://example.com/not-in-list" });
+  assert.equal(missingDone.status, 404);
+  assert.ok(missingDone.body.error.includes("https://example.com/not-in-list"));
+});
+
 test("抓不到标题或抓取失败要报错，不静默跳过；封面抓不到不影响加入", async () => {
   const untitled = await req("POST", "/api/reading", { url: fixture.post("untitled") });
   assert.equal(untitled.status, 400);

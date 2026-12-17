@@ -125,7 +125,8 @@
   /* The reading list: articles with their cover, in a grid. The cover keeps its own proportions (WeChat images are tall),
      so the cards line up by their top edge rather than by height */
   .read-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--gap); }
-  .read-card { display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit; }
+  .read-card { position: relative; }
+  .read-link { display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit; }
   .read-cover { background: hsl(var(--muted)); border: 1px solid hsl(var(--border)); border-radius: var(--radius); overflow: hidden;
     aspect-ratio: 16 / 10; display: flex; align-items: center; justify-content: center; }
   .read-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -133,6 +134,14 @@
   .read-title { font-size: .96em; font-weight: 600; line-height: 1.45; }
   .read-source { color: hsl(var(--faint)); font-size: .84em; }
   .read-card:hover .read-title { text-decoration: underline; }
+  .read-done { position: absolute; top: 8px; right: 8px; z-index: 1; display: grid; place-items: center;
+    width: 28px; height: 28px; padding: 0; border: 1px solid hsl(var(--border)); border-radius: 999px;
+    background: hsl(var(--card) / .94); color: hsl(var(--foreground)); font-size: .88em; font-weight: 700; line-height: 1;
+    cursor: pointer; box-shadow: 0 2px 8px hsl(240 10% 4% / .14); opacity: 0; pointer-events: none;
+    transition: opacity .15s ease, background-color .15s ease; }
+  .read-card:hover .read-done, .read-card:focus-within .read-done { opacity: 1; pointer-events: auto; }
+  @media (hover: hover) { .read-done:hover { background: hsl(var(--secondary)); } }
+  @media (hover: none) { .read-done { opacity: 1; pointer-events: auto; } }
 
   .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
   .stat { text-align: center; padding: 18px 10px 14px; }

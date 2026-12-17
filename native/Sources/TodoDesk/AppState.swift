@@ -85,6 +85,7 @@ final class AppState: ObservableObject {
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isLoading = false
     @Published private(set) var addingReading = false
+    @Published private(set) var closingReadings: Set<String> = []
     @Published private(set) var completing: Set<String> = []
     /// True while a new item is being sent, so a second Enter does not add it twice.
     @Published private(set) var isAdding = false
@@ -201,9 +202,9 @@ final class AppState: ObservableObject {
         boardView = boardView == .projects ? .board : .projects
     }
 
-    /// The saved articles, newest first.
+    /// The unread articles, newest first.
     var readingList: [ReadingEntry] {
-        board?.extras?.readingList ?? []
+        (board?.extras?.readingList ?? []).filter { !$0.isRead }
     }
 
     enum ReadingOutcome {
@@ -273,6 +274,49 @@ final class AppState: ObservableObject {
                 actionNotice = nil
             }
             return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Marks one article read. It stays in the board data with readAt, but leaves the unread lists.
+    @discardableResult
+    func closeReading(url: String) async -> Bool {
+        let link = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ReadingLink.isHTTP(link) else {
+            let message = "需要一个 http(s) 链接：\(link)"
+            errorText = message
+            actionNotice = nil
+            return false
+        }
+        guard !closingReadings.contains(link) else { return false }
+        closingReadings.insert(link)
+        boardGeneration += 1
+        isLoading = false
+        let generation = boardGeneration
+        defer {
+            closingReadings.remove(link)
+            if refreshQueued && closingReadings.isEmpty { refresh() }
+        }
+        do {
+            let board = try await TodoAPI.closeReading(url: link)
+            let entry = board.extras?.readingList?.first { $0.url == link }
+            if generation == boardGeneration {
+                refreshQueued = false
+                applyBoard(board)
+                lastUpdated = Date()
+                errorText = nil
+                notifyBoardObservers()
+            } else {
+                refreshQueued = true
+            }
+            actionNotice = "已读完：\(entry?.title ?? link)"
+            clearNoticeLater()
+            return true
+        } catch {
+            if generation == boardGeneration {
+                errorText = error.localizedDescription
+                actionNotice = nil
+            }
+            return false
         }
     }
 
@@ -504,7 +548,7 @@ final class AppState: ObservableObject {
     }
 
     func refresh() {
-        if addingReading {
+        if addingReading || !closingReadings.isEmpty {
             refreshQueued = true
             return
         }
@@ -694,7 +738,7 @@ final class AppState: ObservableObject {
     private func applyBoard(_ board: Board) {
         noteStrikes(from: self.board, to: board)
         self.board = board
-        readingCovers.sync(with: board.extras?.readingList ?? [])
+        readingCovers.sync(with: readingList)
     }
 
     private func noteStrikes(from old: Board?, to new: Board) {

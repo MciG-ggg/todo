@@ -186,7 +186,7 @@ struct DesktopReadingView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("阅读清单")
                         .font(.system(size: 20, weight: .bold))
-                    Text(entries.isEmpty ? "还没有文章。" : "\(entries.count) 篇 · 点卡片用默认浏览器打开原文")
+                    Text(entries.isEmpty ? "没有未读文章。" : "\(entries.count) 篇未读 · 点卡片用默认浏览器打开原文")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -225,7 +225,9 @@ struct DesktopReadingView: View {
             } else {
                 LazyVGrid(columns: layout.columns, alignment: .leading, spacing: 18) {
                     ForEach(entries) { entry in
-                        ReadingCard(entry: entry, covers: covers, width: layout.width)
+                        ReadingCard(entry: entry, covers: covers, width: layout.width) {
+                            Task { await state.closeReading(url: entry.url) }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,60 +254,75 @@ struct ReadingCard: View {
     let entry: ReadingEntry
     @ObservedObject var covers: ReadingCoverStore
     let width: CGFloat
+    let onClose: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button {
-            ReadingLink.open(entry.url)
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.055))
-                    if let image = covers.image(for: entry.cover) {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Image(systemName: "doc.richtext")
-                            .font(.system(size: 22))
-                            .foregroundStyle(.tertiary)
+        ZStack(alignment: .topTrailing) {
+            Button {
+                ReadingLink.open(entry.url)
+            } label: {
+                VStack(alignment: .leading, spacing: 7) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.055))
+                        if let image = covers.image(for: entry.cover) {
+                            Image(nsImage: image)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Image(systemName: "doc.richtext")
+                                .font(.system(size: 22))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .frame(height: 126)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                hovering ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08),
+                                lineWidth: 1
+                            )
+                    )
+                    .animation(.easeOut(duration: 0.12), value: hovering)
+
+                    Text(entry.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let source = entry.source, !source.isEmpty {
+                        Text(source)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
-                .frame(height: 126)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            hovering ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08),
-                            lineWidth: 1
-                        )
-                )
-                .animation(.easeOut(duration: 0.12), value: hovering)
-
-                Text(entry.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let source = entry.source, !source.isEmpty {
-                    Text(source)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                .contentShape(Rectangle())
+                .frame(width: width, alignment: .leading)
             }
-            .contentShape(Rectangle())
-            .frame(width: width, alignment: .leading)
+            .buttonStyle(.plain)
+            .help(entry.url)
+
+            Button(action: onClose) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 24, height: 24)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .help("读完关掉")
+            .accessibilityLabel("读完关掉")
         }
-        .buttonStyle(.plain)
         .frame(width: width, alignment: .leading)
         .onHover { hovering = $0 }
-        .help(entry.url)
         .onAppear { covers.load(entry.cover) }
     }
 }
@@ -339,33 +356,48 @@ struct MenuReadingSection: View {
                 .disabled(state.addingReading)
             }
             if recent.isEmpty {
-                Text("还没有文章。把链接复制到剪贴板，再点「从剪贴板添加」。")
+                Text("没有未读文章。把链接复制到剪贴板，再点「从剪贴板添加」。")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(recent) { entry in
-                    Button {
-                        ReadingLink.open(entry.url)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(entry.title)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
-                            if let source = entry.source, !source.isEmpty {
-                                Text("· \(source)")
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Button {
+                            ReadingLink.open(entry.url)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(entry.title)
+                                    .font(.system(size: 11))
                                     .lineLimit(1)
+                                if let source = entry.source, !source.isEmpty {
+                                    Text("· \(source)")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.tertiary)
                             }
-                            Spacer(minLength: 0)
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 8))
-                                .foregroundStyle(.tertiary)
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .help(entry.url)
+
+                        Button {
+                            Task { await state.closeReading(url: entry.url) }
+                        } label: {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .semibold))
+                                .frame(width: 18, height: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(state.closingReadings.contains(entry.url))
+                        .help("读完关掉")
+                        .accessibilityLabel("读完关掉")
                     }
-                    .buttonStyle(.plain)
-                    .help(entry.url)
                 }
             }
         }

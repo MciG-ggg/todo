@@ -168,6 +168,50 @@ test("read：走服务端 POST /api/reading；reads 从 GET /api/todo 看到同�
   }
 });
 
+test("read-close / reads 默认未读 / --all 标已读 / read-purge 删除已读", async () => {
+  const fixture = await startReadingFixture();
+  try {
+    const readUrl = fixture.post("b");
+    const keepUrl = fixture.post("a");
+    asJson(await run(["read", readUrl, "--json"]));
+    asJson(await run(["read", keepUrl, "--json"]));
+
+    const close = await run(["read-close", readUrl, "--no-color"]);
+    assert.equal(close.code, 0, close.err);
+    assert.match(close.out, /已读完：第二篇/);
+
+    const unread = asJson(await run(["reads", "--json"]));
+    assert.equal(unread.command, "reads");
+    assert.equal(unread.readingList.some((e) => e.url === readUrl), false, "closed entries are not in the default list");
+    assert.equal(unread.readingList.some((e) => e.url === keepUrl), true);
+
+    const unreadText = await run(["reads", "--no-color"]);
+    assert.equal(unreadText.code, 0, unreadText.err);
+    assert.equal(unreadText.out.includes(`\n  ${readUrl}\n`), false, "human output hides read entries by default");
+    assert.match(unreadText.out, /第一篇/);
+
+    const all = asJson(await run(["reads", "--all", "--json"]));
+    const readEntry = all.readingList.find((e) => e.url === readUrl);
+    assert.ok(readEntry?.readAt, "--all includes the read entry with readAt");
+    const allText = await run(["reads", "--all", "--no-color"]);
+    assert.equal(allText.code, 0, allText.err);
+    assert.match(allText.out, /第二篇（已读 \d{4}-\d{2}-\d{2}）/);
+
+    const purge = await run(["read-purge", "--no-color"]);
+    assert.equal(purge.code, 0, purge.err);
+    assert.match(purge.out, /已删除 1 条已读文章/);
+    const todo = await (await fetch(`${srv.base}/api/todo`)).json();
+    assert.equal(todo.extras.readingList.some((e) => e.url === readUrl), false, "read-purge deletes only read entries");
+    assert.equal(todo.extras.readingList.some((e) => e.url === keepUrl), true, "unread entries remain");
+
+    const again = await run(["read-purge", "--no-color"]);
+    assert.equal(again.code, 0, again.err);
+    assert.match(again.out, /没有已读条目/);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("read：非 http(s) 链接在 CLI 就被拒；抓不到标题时服务端报错", async () => {
   const ftp = await run(["read", "ftp://example.com/a"]);
   assert.equal(ftp.code, 1);

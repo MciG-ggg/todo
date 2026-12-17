@@ -29,7 +29,7 @@ final class ReadingLiveTests: XCTestCase {
             if !entries.isEmpty { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTAssertEqual(entries.map(\.url), list.map(\.url))
+        XCTAssertEqual(entries.map(\.url), list.filter { !$0.isRead }.map(\.url))
 
         let entry = try XCTUnwrap(entries.first { $0.cover?.isEmpty == false })
         let coverURL = try XCTUnwrap(ReadingLink.coverURL(for: entry.cover))

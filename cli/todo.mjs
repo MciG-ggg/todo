@@ -53,7 +53,9 @@ const HELP = `todo — 看板的命令行前端
   move <id> up|down              在卡片内排序
   rm <id>                        删除
   read <url>                     把一篇文章加进阅读清单（抓标题和封面）
-  reads                          列出阅读清单
+  read-close <url>               读完关掉（不再出现在未读清单）
+  read-purge                     删除所有已读条目
+  reads [--all]                  列出未读文章（--all 含已读）
 
 list 的筛选：
   --group <id或标题片段>         --section <id或标题片段>
@@ -76,6 +78,7 @@ set 的选项：--status --title --note --due --priority --group --seen --projec
 
 --json 的字段：
   顶层：ok command generatedAt rev server items sections warnings
+        （reads 另带 readingList）
   item：id title status statusLabel group groupTitle section sectionTitle priority due dueRel
         note noteBrief repeatLabel scheduled doneToday streak streakUnit missed where agentActive stale order updatedAt
         waitingOn reason agent repeat comments
@@ -644,16 +647,51 @@ const COMMANDS = {
     },
   },
 
-  reads: {
+  "read-close": {
     options: [],
-    run: async ({ client }) => {
-      const doc = await boardRequest(() => client.getDoc());
-      const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+    run: async ({ client, pos }) => {
+      const url = pos.join(" ").trim();
+      if (!url) throw new Error("read-close 需要一个链接：todo read-close <url>");
+      if (!/^https?:\/\//i.test(url)) throw new Error(`read-close 需要一个 http(s) 链接：${url}`);
+      const doc = L.normalize(await boardRequest(() => client.request("POST", "/api/reading/done", { url })));
+      const entry = doc.extras?.readingList?.find((e) => e.url === url) ?? doc.extras?.readingList?.find((e) => e.readAt);
       return {
         doc, items: [],
+        human: () => out(`已读完：${entry?.title ?? url}`),
+      };
+    },
+  },
+
+  "read-purge": {
+    options: [],
+    run: async ({ client }) => {
+      let doc = L.normalize(await boardRequest(() => client.getDoc()));
+      const read = (doc.extras?.readingList ?? []).filter((e) => e.readAt);
+      for (const entry of read) {
+        if (!doc.extras?.readingList?.some((e) => e.url === entry.url)) continue;
+        doc = L.normalize(await boardRequest(() => client.request("POST", "/api/reading/remove", { url: entry.url })));
+      }
+      return {
+        doc, items: [],
+        human: () => out(read.length ? `已删除 ${read.length} 条已读文章。` : "没有已读条目。"),
+      };
+    },
+  },
+
+  reads: {
+    options: ["all"],
+    run: async ({ client, opts }) => {
+      const doc = await boardRequest(() => client.getDoc());
+      const all = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+      const list = opts.all ? all : all.filter((e) => !e.readAt);
+      return {
+        doc, items: [], readingList: list,
         human: () => {
-          if (!list.length) { out("阅读清单是空的。"); return; }
-          for (const e of list) out(`${e.title}\n  ${e.url}${e.source ? `\n  ${e.source}` : ""}`);
+          if (!list.length) { out(all.length ? "没有未读文章。" : "阅读清单是空的。"); return; }
+          for (const e of list) {
+            const read = e.readAt ? `（已读 ${String(e.readAt).slice(0, 10)}）` : "";
+            out(`${e.title}${read}\n  ${e.url}${e.source ? `\n  ${e.source}` : ""}`);
+          }
         },
       };
     },
@@ -712,6 +750,7 @@ async function main() {
         sections: sectionTree(result.doc),
         warnings: result.warnings ?? [],
         ...(result.projects ? { projects: result.projects } : {}),
+        ...(result.readingList ? { readingList: result.readingList } : {}),
       }));
     } else {
       result.human();

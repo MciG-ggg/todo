@@ -59,10 +59,46 @@ async function addReading(body, actor) {
 }
 addReading.needsBody = true;
 
+function readingKey(url) {
+  return absUrlFor(url) ?? url;
+}
+
+function doneReading(body, actor) {
+  const url = readingURL(body?.url);
+  const key = readingKey(url);
+  const readAt = new Date().toISOString();
+  return L.mutate((doc) => {
+    const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+    let found = false;
+    const next = list.map((entry) => {
+      if (readingKey(entry?.url ?? "") !== key) return entry;
+      found = true;
+      return { ...entry, readAt };
+    });
+    if (!found) throw L.fail(404, `阅读清单里没有这条链接：${url}`);
+    return L.patchExtras(doc, { readingList: next });
+  }, actor);
+}
+doneReading.needsBody = true;
+
+function removeReading(body, actor) {
+  const url = readingURL(body?.url);
+  const key = readingKey(url);
+  return L.mutate((doc) => {
+    const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+    const next = list.filter((entry) => readingKey(entry?.url ?? "") !== key);
+    if (next.length === list.length) throw L.fail(404, `阅读清单里没有这条链接：${url}`);
+    return L.patchExtras(doc, { readingList: next });
+  }, actor);
+}
+removeReading.needsBody = true;
+
 export const HANDLERS = {
   "GET /api/health": () => ({ ok: true }),
   "GET /api/todo": () => L.load(),
   "POST /api/reading": addReading,
+  "POST /api/reading/done": doneReading,
+  "POST /api/reading/remove": removeReading,
   // Canvas assignment sync: the state of the last run; read Canvas once and merge it in (only one run at a time: clicking again
   // gets the result of the same run)
   "GET /api/canvas": async () => ({ ...(await readState()), running: syncing() }),

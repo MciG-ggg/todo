@@ -128,6 +128,11 @@ enum TodoAPI {
         )
     }
 
+    /// Marks an article as read. It stays in the board's data, with readAt, but leaves the unread reading list.
+    static func closeReading(url: String) async throws -> Board {
+        try await perform(method: "POST", path: "api/reading/done", body: ["url": url])
+    }
+
     private static func perform(
         method: String,
         path: String,

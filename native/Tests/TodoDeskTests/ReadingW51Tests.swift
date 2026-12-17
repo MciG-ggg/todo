@@ -520,6 +520,96 @@ final class AppStateReadingRaceTests: XCTestCase {
 }
 
 @MainActor
+final class AppStateReadingCloseTests: XCTestCase {
+    func testCloseReadingMarksReadAndRemovesEntryFromUnreadList() async throws {
+        let oldSession = TodoAPI.session
+        defer {
+            TodoAPI.session = oldSession
+            StubURLProtocol.reset()
+        }
+        let initial = boardJSON(
+            rev: 1,
+            readingListJSON: #"""
+            [
+              {"url":"https://example.com/a","title":"要读的文章","cover":"/covers/a.jpg","source":"示例站"},
+              {"url":"https://example.com/read","title":"已经读完","readAt":"2026-12-16T01:02:03.000Z"}
+            ]
+            """#
+        )
+        let updated = boardJSON(
+            rev: 2,
+            readingListJSON: #"""
+            [
+              {"url":"https://example.com/a","title":"要读的文章","cover":"/covers/a.jpg","source":"示例站","readAt":"2026-12-17T01:02:03.000Z"},
+              {"url":"https://example.com/read","title":"已经读完","readAt":"2026-12-16T01:02:03.000Z"}
+            ]
+            """#
+        )
+        StubURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET" && path == "/api/todo" {
+                return .http(status: 200, headers: jsonHeaders(), body: initial)
+            }
+            if request.httpMethod == "POST" && path == "/api/reading/done" {
+                return .http(status: 200, headers: jsonHeaders(), body: updated)
+            }
+            return .http(status: 500, body: Data("unexpected \(request.httpMethod ?? "") \(path)".utf8))
+        }
+        TodoAPI.session = StubURLProtocol.makeSession()
+        let state = AppState()
+        try await waitUntil { !state.isLoading && state.board?.rev == 1 }
+        XCTAssertEqual(state.readingList.map(\.url), ["https://example.com/a"], "read entries are filtered from the list")
+
+        let ok = await state.closeReading(url: "https://example.com/a")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(state.readingList, [])
+        XCTAssertEqual(state.board?.rev, 2)
+        XCTAssertEqual(state.actionNotice, "已读完：要读的文章")
+        XCTAssertNil(state.errorText)
+
+        let post = try XCTUnwrap(StubURLProtocol.requests.first {
+            $0.httpMethod == "POST" && $0.url?.path == "/api/reading/done"
+        })
+        XCTAssertEqual(post.url?.path, "/api/reading/done")
+    }
+
+    func testCloseReadingShowsServerErrorAndKeepsUnreadEntry() async throws {
+        let oldSession = TodoAPI.session
+        defer {
+            TodoAPI.session = oldSession
+            StubURLProtocol.reset()
+        }
+        let initial = boardJSON(
+            rev: 1,
+            readingListJSON: #"[{"url":"https://example.com/a","title":"要读的文章","cover":"/covers/a.jpg","source":"示例站"}]"#
+        )
+        StubURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET" && path == "/api/todo" {
+                return .http(status: 200, headers: jsonHeaders(), body: initial)
+            }
+            if request.httpMethod == "POST" && path == "/api/reading/done" {
+                return .http(
+                    status: 404,
+                    headers: jsonHeaders(),
+                    body: Data(#"{"error":"阅读清单里没有这条链接：https://example.com/missing"}"#.utf8)
+                )
+            }
+            return .http(status: 500, body: Data("unexpected \(request.httpMethod ?? "") \(path)".utf8))
+        }
+        TodoAPI.session = StubURLProtocol.makeSession()
+        let state = AppState()
+        try await waitUntil { !state.isLoading && state.board?.rev == 1 }
+
+        let ok = await state.closeReading(url: "https://example.com/missing")
+        XCTAssertFalse(ok)
+        XCTAssertEqual(state.errorText, "阅读清单里没有这条链接：https://example.com/missing")
+        XCTAssertNil(state.actionNotice)
+        XCTAssertEqual(state.readingList.map(\.url), ["https://example.com/a"])
+    }
+}
+
+@MainActor
 final class MenuReadingTests: XCTestCase {
     func testMenuBarClipboardActionReachesPostReadingAndPresentsOutcome() async throws {
         let oldSession = TodoAPI.session

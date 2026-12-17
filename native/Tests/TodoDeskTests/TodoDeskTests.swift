@@ -585,18 +585,23 @@ final class ReadingTests: XCTestCase {
         let json = """
         {"rev":7,"sections":[],"groups":[],"items":[],"extras":{"readingList":[
           {"url":"https://example.com/a","title":"一篇文章","cover":"/covers/abc.jpg",
-           "source":"示例站","addedAt":"2026-12-16T00:00:00.000Z"}
+           "source":"示例站","addedAt":"2026-12-16T00:00:00.000Z","readAt":"2026-12-17T01:02:03.000Z"},
+          {"url":"https://example.com/b","title":"还没读","cover":"","source":"示例站",
+           "addedAt":"2026-12-16T00:00:00.000Z"}
         ]}}
         """
         let board = try JSONDecoder().decode(Board.self, from: Data(json.utf8))
         let list = try XCTUnwrap(board.extras?.readingList)
-        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list.count, 2)
         let entry = list[0]
         XCTAssertEqual(entry.id, "https://example.com/a")
         XCTAssertEqual(entry.title, "一篇文章")
         XCTAssertEqual(entry.cover, "/covers/abc.jpg")
         XCTAssertEqual(entry.source, "示例站")
         XCTAssertEqual(entry.addedAt, "2026-12-16T00:00:00.000Z")
+        XCTAssertEqual(entry.readAt, "2026-12-17T01:02:03.000Z")
+        XCTAssertTrue(entry.isRead)
+        XCTAssertFalse(list[1].isRead)
     }
 
     func testBoardWithoutReadingListStillDecodes() throws {
