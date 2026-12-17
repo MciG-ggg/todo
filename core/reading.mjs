@@ -14,6 +14,7 @@ export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 const SNIFF_BYTES = 512;
+const HTTP_FALLBACK_CONNECT_MS = 4_000;
 
 /** Maps an arXiv PDF link to its abs page; every other URL returns null. */
 export function absUrlFor(raw) {
@@ -26,11 +27,68 @@ export function absUrlFor(raw) {
   return match ? `https://arxiv.org/abs/${match[1]}` : null;
 }
 
+/** The https form of an http URL; every other URL (including https) returns null. */
+export function httpsFallback(raw) {
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  if (url.protocol !== "http:") return null;
+  url.protocol = "https:";
+  return url.href;
+}
+
 const mediaType = (response) => (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
 
 async function cancelBody(response) {
   try { await response.body?.cancel(); } catch {}
 }
+
+const NETWORK_REASONS = {
+  ECONNREFUSED: "连不上主机",
+  ENOTFOUND: "找不到主机",
+  EAI_AGAIN: "暂时找不到主机",
+  ETIMEDOUT: "连接超时",
+  TIMEOUT: "连接超时",
+  UND_ERR_CONNECT_TIMEOUT: "连接超时",
+  UND_ERR_HEADERS_TIMEOUT: "等待响应超时",
+  UND_ERR_BODY_TIMEOUT: "读取响应超时",
+  ECONNRESET: "连接被重置",
+  EPIPE: "连接中断",
+  EHOSTUNREACH: "主机不可达",
+  ENETUNREACH: "网络不可达",
+  CERT_HAS_EXPIRED: "证书已过期",
+  CERTIFICATE_HAS_EXPIRED: "证书已过期",
+  DEPTH_ZERO_SELF_SIGNED_CERT: "证书是自签名的",
+  SELF_SIGNED_CERT_IN_CHAIN: "证书链里有自签名证书",
+  ERR_TLS_CERT_ALTNAME_INVALID: "证书与主机名不匹配",
+};
+
+function errorCode(err, seen = new Set()) {
+  if (!err || (typeof err !== "object" && typeof err !== "function") || seen.has(err)) return "";
+  seen.add(err);
+  if (typeof err.code === "string" && err.code) return err.code;
+  if (err.name === "TimeoutError") return "TIMEOUT";
+  if (Array.isArray(err.errors)) {
+    for (const inner of err.errors) {
+      const code = errorCode(inner, seen);
+      if (code) return code;
+    }
+  }
+  return errorCode(err.cause, seen);
+}
+
+function networkError(url, cause) {
+  let host = url;
+  try { host = new URL(url).hostname; } catch {}
+  const code = errorCode(cause);
+  const reason = NETWORK_REASONS[code] ?? "网络错误";
+  const error = new Error(`连不上 ${host}（${url}）：${reason}${code ? `（${code}）` : ""}`);
+  error.network = true;
+  if (code) error.code = code;
+  error.cause = cause;
+  return error;
+}
+
+const abortReason = (code) => Object.assign(new Error(code), { code });
 
 // A site that answers with a bot challenge (Vercel's checkpoint, Cloudflare's interstitial) is not broken and not
 // rate limited: it wants a browser. A plain fetch cannot pass that, so the error has to say so.
@@ -240,25 +298,67 @@ export function sourceOf(html, url) {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
 }
 
+async function fetchPageOnce(url, timeoutMs, connectTimeoutMs = timeoutMs) {
+  const controller = new AbortController();
+  let timer = setTimeout(
+    () => controller.abort(abortReason("UND_ERR_CONNECT_TIMEOUT")),
+    Math.min(timeoutMs, connectTimeoutMs)
+  );
+  let r;
+  try {
+    r = await fetch(url, {
+      headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml" },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    throw networkError(url, controller.signal.aborted ? controller.signal.reason : err);
+  } finally {
+    clearTimeout(timer);
+  }
+  timer = setTimeout(() => controller.abort(abortReason("ETIMEDOUT")), timeoutMs);
+  try {
+    if (!r.ok) {
+      // A bot challenge answers with an error status and a page that asks for a browser. Read a little of it to tell
+      // "the site is blocking us" from "the link is broken": the two need different advice.
+      const head = await readHead(r);
+      if (controller.signal.aborted) throw networkError(url, controller.signal.reason);
+      if (looksLikeChallenge(head) || (r.headers.get("x-vercel-mitigated") ?? "") === "challenge") {
+        const error = new Error(`这个站点挡了自动抓取（机器人验证），抓不到标题`);
+        error.challenge = true;
+        throw error;
+      }
+      throw new Error(`${url} 返回 HTTP ${r.status}`);
+    }
+    const bytes = await readPage(r, url);
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch (err) {
+    if (controller.signal.aborted) throw networkError(url, controller.signal.reason ?? err);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchPageResult(url, timeoutMs = 20_000) {
+  const https = httpsFallback(url);
+  try {
+    const html = await fetchPageOnce(url, timeoutMs, https ? HTTP_FALLBACK_CONNECT_MS : timeoutMs);
+    return { html, url };
+  } catch (err) {
+    if (!err.network || !https) throw err;
+    try {
+      const html = await fetchPageOnce(https, timeoutMs);
+      return { html, url: https };
+    } catch (httpsErr) {
+      if (httpsErr.network) throw networkError(url, httpsErr.cause ?? httpsErr);
+      throw httpsErr;
+    }
+  }
+}
+
 /** Downloads a page and returns its text; the HTML of a WeChat article is a few megabytes */
 export async function fetchPage(url, timeoutMs = 20_000) {
-  const r = await fetch(url, {
-    headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml" },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!r.ok) {
-    // A bot challenge answers with an error status and a page that asks for a browser. Read a little of it to tell
-    // "the site is blocking us" from "the link is broken": the two need different advice.
-    const head = await readHead(r);
-    if (looksLikeChallenge(head) || (r.headers.get("x-vercel-mitigated") ?? "") === "challenge") {
-      const error = new Error(`这个站点挡了自动抓取（机器人验证），抓不到标题`);
-      error.challenge = true;
-      throw error;
-    }
-    throw new Error(`${url} 返回 HTTP ${r.status}`);
-  }
-  const bytes = await readPage(r, url);
-  return new TextDecoder("utf-8").decode(bytes);
+  return (await fetchPageResult(url, timeoutMs)).html;
 }
 
 /** Whether the browser fallback may run. The tests turn it off so they never open a browser. */
@@ -294,13 +394,13 @@ export async function fetchArticle(url, timeoutMs = 20_000) {
   const abs = absUrlFor(url);
   const pageUrl = abs ?? url;
   try {
-    const html = await fetchPage(pageUrl, timeoutMs);
+    const { html, url: fetchedUrl } = await fetchPageResult(pageUrl, timeoutMs);
     return {
       title: titleOf(html),
-      coverUrl: coverOf(html, pageUrl),
+      coverUrl: coverOf(html, fetchedUrl),
       coverBytes: null,
-      source: sourceOf(html, pageUrl),
-      url: pageUrl,
+      source: sourceOf(html, fetchedUrl),
+      url: fetchedUrl,
       viaProxy: false,
     };
   } catch (err) {

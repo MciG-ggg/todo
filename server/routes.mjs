@@ -5,7 +5,7 @@
 // each in one transaction (mutate), records who made the change and returns the whole updated document.
 import * as L from "../lib.mjs";
 import { syncCanvas, syncing, readState } from "../canvas-sync.mjs";
-import { absUrlFor, fetchArticle, fetchImage } from "../core/reading.mjs";
+import { absUrlFor, fetchArticle, fetchImage, httpsFallback } from "../core/reading.mjs";
 import { saveCover } from "../core/covers.mjs";
 export { EDITS, match } from "../core/edits.mjs";
 
@@ -51,16 +51,19 @@ async function addReading(body, actor) {
   const entry = { url, title, cover, source: article.source, addedAt: new Date().toISOString() };
   return L.mutate((doc) => {
     const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
-    // The same paper twice is one entry: an arXiv PDF link and its abs page are the same paper.
-    const canonical = absUrlFor(url) ?? url;
-    const rest = list.filter((e) => (absUrlFor(e?.url ?? "") ?? e?.url) !== canonical);
+    // The same paper twice is one entry: an arXiv PDF link and its abs page are the same paper, and so are the http
+    // and https forms of one link.
+    const canonical = readingKey(url);
+    const rest = list.filter((e) => readingKey(e?.url ?? "") !== canonical);
     return L.patchExtras(doc, { readingList: [entry, ...rest] });
   }, actor);
 }
 addReading.needsBody = true;
 
 function readingKey(url) {
-  return absUrlFor(url) ?? url;
+  // The same article can arrive in several shapes: an arXiv PDF link and its abs page are one paper, and so are the
+  // http and https forms of one link.
+  return absUrlFor(url) ?? httpsFallback(url) ?? url;
 }
 
 function doneReading(body, actor) {

@@ -2,6 +2,7 @@
 // 看板的命令行前端：一条命令读完整个看板，按网页同一套规则筛出条目；写操作走 client.mjs，成功后拿服务端返回的整份新文档。
 // 规则不在这里重写：状态名、排序、截止日期和重复项都来自 lib.mjs 与 web/lib（网页用的是同一份）。
 
+import { readFileSync } from "node:fs";
 import { createClient } from "../client.mjs";
 import * as L from "../lib.mjs";
 import { dueInfo } from "../web/lib/due.js";
@@ -29,7 +30,7 @@ const PRIORITY_LABEL = { high: "高", medium: "中", low: "低" };
 
 const GLOBAL_OPTIONS = new Set(["json", "actor", "url", "password-file", "no-color", "help"]);
 const BOOLEAN_OPTIONS = new Set(["json", "no-color", "all", "full", "seen", "help"]);
-const VALUE_OPTIONS = new Set(["actor", "url", "password-file", "where", "group", "section", "status", "priority", "due", "note", "title", "date", "project"]);
+const VALUE_OPTIONS = new Set(["actor", "url", "password-file", "where", "group", "section", "status", "priority", "due", "note", "title", "date", "project", "file"]);
 
 const HELP = `todo — 看板的命令行前端
 
@@ -52,7 +53,9 @@ const HELP = `todo — 看板的命令行前端
   comment <id> "文本"            给条目录评论
   move <id> up|down              在卡片内排序
   rm <id>                        删除
-  read <url>                     把一篇文章加进阅读清单（抓标题和封面）
+  read <url> [<url> ...]         把文章加进阅读清单（可多条）
+  read -                         从标准输入逐行读链接（空行和 # 开头忽略）
+  read --file <路径>             从文件逐行读链接（同样的忽略规则）
   read-close <url>               读完关掉（不再出现在未读清单）
   read-purge                     删除所有已读条目
   reads [--all]                  列出未读文章（--all 含已读）
@@ -78,7 +81,7 @@ set 的选项：--status --title --note --due --priority --group --seen --projec
 
 --json 的字段：
   顶层：ok command generatedAt rev server items sections warnings
-        （reads 另带 readingList）
+        （read 批量另带 results / added / failed；reads 另带 readingList）
   item：id title status statusLabel group groupTitle section sectionTitle priority due dueRel
         note noteBrief repeatLabel scheduled doneToday streak streakUnit missed where agentActive stale order updatedAt
         waitingOn reason agent repeat comments
@@ -317,6 +320,35 @@ async function refetch(client, id) {
   const it = doc.items.find((i) => i.id === id);
   if (!it) throw new Error(`改完后找不到条目：${id}`);
   return { doc, it };
+}
+
+function linkLines(text) {
+  return String(text).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+}
+
+async function readStdinText() {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
+}
+
+async function sendReading(client, url, title) {
+  const link = String(url ?? "").trim();
+  if (!/^https?:\/\//i.test(link)) throw new Error(`read 需要一个 http(s) 链接：${link}`);
+  const body = title ? { url: link, title } : { url: link };
+  const timeoutMs = Number(process.env.TODO_CLI_TIMEOUT_MS) || READ_TIMEOUT_MS;
+  return L.normalize(await boardRequest(async () => {
+    try {
+      return await client.request("POST", "/api/reading", body, { timeoutMs });
+    } catch (e) {
+      if (!e?.timeout) throw e;
+      throw Object.assign(
+        new Error(`${e.message}；可能还在抓取文章，请稍后刷新阅读清单`),
+        { timeout: true, code: "TIMEOUT" }
+      );
+    }
+  }));
 }
 
 const COMMANDS = {
@@ -621,28 +653,62 @@ const COMMANDS = {
   },
 
   read: {
-    options: ["title", "cover"],
+    options: ["title", "cover", "file"],
     run: async ({ client, opts, pos }) => {
-      const url = pos.join(" ").trim();
-      if (!url) throw new Error("read 需要一个链接：todo read <url>");
-      if (!/^https?:\/\//i.test(url)) throw new Error(`read 需要一个 http(s) 链接：${url}`);
-      const body = opts.title ? { url, title: opts.title } : { url };
-      const timeoutMs = Number(process.env.TODO_CLI_TIMEOUT_MS) || READ_TIMEOUT_MS;
-      const doc = L.normalize(await boardRequest(async () => {
+      let links;
+      if (opts.file !== undefined) {
+        if (pos.length) throw new Error("read --file 不能同时给链接");
+        let text;
         try {
-          return await client.request("POST", "/api/reading", body, { timeoutMs });
+          text = readFileSync(opts.file, "utf8");
         } catch (e) {
-          if (!e?.timeout) throw e;
-          throw Object.assign(
-            new Error(`${e.message}；可能还在抓取文章，请稍后刷新阅读清单`),
-            { timeout: true, code: "TIMEOUT" }
-          );
+          throw new Error(`读不了文件 ${opts.file}：${e.message}`);
         }
-      }));
-      const saved = doc.extras?.readingList?.find((e) => e.url === url) ?? doc.extras?.readingList?.[0];
+        links = linkLines(text);
+      } else if (pos.length === 1 && pos[0] === "-") {
+        links = linkLines(await readStdinText());
+      } else {
+        if (pos.includes("-")) throw new Error("read 的 - 只能单独使用");
+        links = pos.map((s) => s.trim()).filter(Boolean);
+      }
+      if (!links.length) throw new Error("read 没有找到链接");
+      if (opts.title && links.length > 1) {
+        throw new Error("read 的 --title 只能配一个链接；批量请让每篇文章自己取标题");
+      }
+
+      const results = [];
+      let doc = null;
+      for (const url of links) {
+        try {
+          const next = await sendReading(client, url, opts.title);
+          doc = next;
+          const saved = next.extras?.readingList?.find((e) => e.url === url) ?? next.extras?.readingList?.[0];
+          results.push({ ok: true, url, title: saved?.title ?? url, cover: Boolean(saved?.cover) });
+        } catch (e) {
+          results.push({ ok: false, url, error: messageOf(e) });
+        }
+      }
+
+      const added = results.filter((r) => r.ok).length;
+      const failed = results.length - added;
+      if (results.length === 1 && failed) throw new Error(results[0].error);
+      const summary = `加了 ${added} 条，失败 ${failed} 条`;
       return {
-        doc, items: [],
-        human: () => out(`已加入阅读清单：${saved?.title ?? url}${saved?.cover ? "（有封面）" : "（无封面）"}`),
+        doc, items: [], results, added, failed,
+        exitCode: failed ? 1 : 0,
+        error: failed ? summary : undefined,
+        human: () => {
+          if (results.length === 1 && results[0].ok) {
+            const r = results[0];
+            out(`已加入阅读清单：${r.title}${r.cover ? "（有封面）" : "（无封面）"}`);
+            return;
+          }
+          for (const r of results) {
+            if (r.ok) out(`加了：${r.title}${r.cover ? "（有封面）" : "（无封面）"}\n  ${r.url}`);
+            else out(`失败：${r.url}\n  ${r.error}`);
+          }
+          out(summary);
+        },
       };
     },
   },
@@ -740,21 +806,25 @@ async function main() {
   try {
     const result = await def.run({ client, opts, pos: pos.slice(1) });
     if (opts.json) {
+      const ok = result.ok !== false && !result.exitCode;
       out(JSON.stringify({
-        ok: true,
+        ok,
         command,
         generatedAt: localIso(),
-        rev: result.doc.rev,
+        ...(result.error ? { error: result.error } : {}),
+        rev: result.doc?.rev ?? null,
         server: client.url,
         items: result.items ?? [],
-        sections: sectionTree(result.doc),
+        sections: result.doc ? sectionTree(result.doc) : [],
         warnings: result.warnings ?? [],
+        ...(result.results ? { results: result.results, added: result.added, failed: result.failed } : {}),
         ...(result.projects ? { projects: result.projects } : {}),
         ...(result.readingList ? { readingList: result.readingList } : {}),
       }));
     } else {
       result.human();
     }
+    if (result.exitCode) process.exitCode = result.exitCode;
   } catch (e) {
     fail(messageOf(e), command, !!opts.json);
   }

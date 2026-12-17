@@ -207,16 +207,23 @@ final class AppState: ObservableObject {
         (board?.extras?.readingList ?? []).filter { !$0.isRead }
     }
 
+    struct ReadingFailure: Equatable {
+        let url: String
+        let message: String
+    }
+
     enum ReadingOutcome {
         case added(ReadingEntry)
+        case batch(added: [ReadingEntry], failures: [ReadingFailure])
         case failed(String)
     }
 
-    /// Takes the first http(s) link from the clipboard and adds it to the reading list.
+    /// Takes every http(s) link from the clipboard and adds them to the reading list.
     @discardableResult
     func addReadingFromClipboard() async -> ReadingOutcome {
         let text = NSPasteboard.general.string(forType: .string) ?? ""
-        guard let url = ReadingLink.firstHTTPURL(in: text) else {
+        let links = ReadingLink.httpURLs(in: text)
+        guard !links.isEmpty else {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let message = trimmed.isEmpty
                 ? "剪贴板里没有文本或链接"
@@ -225,7 +232,44 @@ final class AppState: ObservableObject {
             actionNotice = nil
             return .failed(message)
         }
-        return await addReading(url: url)
+        if links.count == 1 { return await addReading(url: links[0]) }
+        guard !addingReading else { return .failed("正在添加另一条链接") }
+        addingReading = true
+        boardGeneration += 1
+        isLoading = false
+        let generation = boardGeneration
+        defer {
+            addingReading = false
+            if refreshQueued { refresh() }
+        }
+
+        var added: [ReadingEntry] = []
+        var failures: [ReadingFailure] = []
+        for link in links {
+            switch await sendReading(url: link, title: nil, generation: generation) {
+            case .added(let entry):
+                added.append(entry)
+            case .failed(let message):
+                failures.append(ReadingFailure(url: link, message: message))
+            case .batch:
+                break
+            }
+        }
+
+        let summary = "成功 \(added.count) 条，失败 \(failures.count) 条"
+        if failures.isEmpty {
+            errorText = nil
+            actionNotice = summary
+            clearNoticeLater()
+        } else {
+            if generation == boardGeneration {
+                let details = failures.map { "\($0.url)：\($0.message)" }.joined(separator: "\n")
+                errorText = "\(summary)\n\(details)"
+            }
+            actionNotice = added.isEmpty ? nil : summary
+            if !added.isEmpty { clearNoticeLater() }
+        }
+        return .batch(added: added, failures: failures)
     }
 
     /// Sends one link to POST /api/reading. The board fetches the title, source and cover; the response is the new board.
@@ -247,6 +291,24 @@ final class AppState: ObservableObject {
             addingReading = false
             if refreshQueued { refresh() }
         }
+        let outcome = await sendReading(url: link, title: title, generation: generation)
+        switch outcome {
+        case .added(let entry):
+            if generation == boardGeneration { errorText = nil }
+            actionNotice = "已加入阅读清单：\(entry.title)"
+            clearNoticeLater()
+        case .failed(let message):
+            if generation == boardGeneration {
+                errorText = message
+                actionNotice = nil
+            }
+        case .batch:
+            break
+        }
+        return outcome
+    }
+
+    private func sendReading(url link: String, title: String?, generation: Int) async -> ReadingOutcome {
         do {
             let board = try await TodoAPI.addReading(url: link, title: title)
             let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -258,21 +320,13 @@ final class AppState: ObservableObject {
                 refreshQueued = false
                 applyBoard(board)
                 lastUpdated = Date()
-                errorText = nil
                 readingCovers.retryFailed()
                 notifyBoardObservers()
             } else {
                 refreshQueued = true
             }
-            let message = "已加入阅读清单：\(entry.title)"
-            actionNotice = message
-            clearNoticeLater()
             return .added(entry)
         } catch {
-            if generation == boardGeneration {
-                errorText = error.localizedDescription
-                actionNotice = nil
-            }
             return .failed(error.localizedDescription)
         }
     }

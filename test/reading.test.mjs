@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { startServer } from "./helpers.mjs";
 import { COVER_BYTES, COVER_GIF_BYTES, startReadingFixture } from "./reading-fixture.mjs";
 import { coverExt } from "../core/covers.mjs";
-import { absUrlFor } from "../core/reading.mjs";
+import { absUrlFor, fetchPage, httpsFallback } from "../core/reading.mjs";
 import { renderInBrowser } from "../core/browser.mjs";
 
 // The fallback for a site that blocks a plain fetch opens a browser. The tests must not reach the outside world and
@@ -137,6 +137,92 @@ test("arXiv 的 PDF 链接映射到 abs 页；别的链接不映射", () => {
   assert.equal(absUrlFor("https://example.com/pdf/2607.01088"), null);
   assert.equal(absUrlFor("https://arxiv.org/pdf/notanid"), null);
   assert.equal(absUrlFor("not a url"), null);
+});
+
+test("httpsFallback：只把 http 换成 https，其余返回 null", () => {
+  assert.equal(httpsFallback("http://arxiv.org/abs/2611.18562"), "https://arxiv.org/abs/2611.18562");
+  assert.equal(httpsFallback("http://example.com/a?b=1#c"), "https://example.com/a?b=1#c");
+  assert.equal(httpsFallback("https://arxiv.org/abs/2611.18562"), null);
+  assert.equal(httpsFallback("ftp://example.com/a"), null);
+  assert.equal(httpsFallback("not a url"), null);
+});
+
+test("fetchPage：http 连接失败后改用 https 重试，成功就用它", async () => {
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).startsWith("http://")) {
+      throw Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+      });
+    }
+    return new Response('<html><head><meta property="og:title" content="HTTPS 成功"></head></html>', {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  };
+  try {
+    const html = await fetchPage("http://example.test/a?x=1");
+    assert.match(html, /HTTPS 成功/);
+    assert.deepEqual(calls, ["http://example.test/a?x=1", "https://example.test/a?x=1"]);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("fetchPage：HTTP 4xx 不触发 https 重试", async () => {
+  const oldFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response("not found", { status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
+  };
+  try {
+    await assert.rejects(fetchPage("http://example.test/missing"), /返回 HTTP 404/);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("fetchPage：连接失败说清主机、URL 和底层原因代码", async () => {
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+    });
+  };
+  try {
+    await assert.rejects(fetchPage("https://example.com/a"), (err) => {
+      assert.equal(err.message, "连不上 example.com（https://example.com/a）：连不上主机（ECONNREFUSED）");
+      assert.equal(err.network, true);
+      assert.equal(err.code, "ECONNREFUSED");
+      return true;
+    });
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test("fetchPage：http 回退 https 也失败时，错误仍指向用户给的 http 链接", async () => {
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    throw Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("getaddrinfo ENOTFOUND example.test"), { code: "ENOTFOUND" }),
+    });
+  };
+  try {
+    await assert.rejects(fetchPage("http://example.test/a"), (err) => {
+      assert.equal(err.message, "连不上 example.test（http://example.test/a）：找不到主机（ENOTFOUND）");
+      return true;
+    });
+    assert.deepEqual(calls, ["http://example.test/a", "https://example.test/a"]);
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test("PDF 链接：报清楚的错，不是含糊的「找不到标题」", async () => {

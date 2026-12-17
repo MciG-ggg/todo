@@ -622,6 +622,15 @@ final class ReadingTests: XCTestCase {
         XCTAssertNil(ReadingLink.firstHTTPURL(in: "剪贴板里没有链接"))
         XCTAssertNil(ReadingLink.firstHTTPURL(in: "ftp://example.com/x"))
         XCTAssertNil(ReadingLink.firstHTTPURL(in: "   "))
+        XCTAssertEqual(
+            ReadingLink.httpURLs(in: "https://example.com/a\nhttps://example.com/b"),
+            ["https://example.com/a", "https://example.com/b"]
+        )
+        XCTAssertEqual(
+            ReadingLink.httpURLs(in: "先看 https://example.com/a 再看 http://example.com/b"),
+            ["https://example.com/a", "http://example.com/b"]
+        )
+        XCTAssertTrue(ReadingLink.httpURLs(in: "剪贴板里没有链接").isEmpty)
         XCTAssertTrue(ReadingLink.isHTTP("http://127.0.0.1:4404/covers/a.jpg"))
         XCTAssertFalse(ReadingLink.isHTTP("javascript:alert(1)"))
         XCTAssertFalse(ReadingLink.isHTTP("file:///tmp/a.html"))

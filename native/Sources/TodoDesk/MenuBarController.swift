@@ -154,6 +154,17 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
             alert.messageText = "已加入阅读清单"
             let source = entry.source?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             alert.informativeText = source.isEmpty ? entry.title : "\(entry.title)\n\(source)"
+        case .batch(let added, let failures):
+            alert.alertStyle = failures.isEmpty ? .informational : .warning
+            alert.messageText = "批量添加完成"
+            var lines = ["成功 \(added.count) 条，失败 \(failures.count) 条"]
+            if !added.isEmpty {
+                lines.append("成功：" + added.map(\.title).joined(separator: "、"))
+            }
+            for failure in failures {
+                lines.append("失败：\(failure.url)\n\(failure.message)")
+            }
+            alert.informativeText = lines.joined(separator: "\n\n")
         case .failed(let message):
             alert.alertStyle = .warning
             alert.messageText = "没加进去"

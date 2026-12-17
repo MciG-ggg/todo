@@ -610,6 +610,144 @@ final class AppStateReadingCloseTests: XCTestCase {
 }
 
 @MainActor
+final class AppStateReadingBatchTests: XCTestCase {
+    func testClipboardBatchAddsEveryLinkAndContinuesAfterFailure() async throws {
+        let oldSession = TodoAPI.session
+        let pasteboard = NSPasteboard.general
+        let oldClipboard = pasteboard.string(forType: .string)
+        defer {
+            TodoAPI.session = oldSession
+            StubURLProtocol.reset()
+            pasteboard.clearContents()
+            if let oldClipboard { pasteboard.setString(oldClipboard, forType: .string) }
+        }
+        let initial = boardJSON(rev: 1)
+        let first = boardJSON(
+            rev: 2,
+            readingListJSON: #"[{"url":"https://example.com/a","title":"第一篇"}]"#
+        )
+        let last = boardJSON(
+            rev: 3,
+            readingListJSON: #"""
+            [
+              {"url":"https://example.com/c","title":"第三篇"},
+              {"url":"https://example.com/a","title":"第一篇"}
+            ]
+            """#
+        )
+        let posts = LockedCounter()
+        StubURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET" && path == "/api/todo" {
+                return .http(status: 200, headers: jsonHeaders(), body: initial)
+            }
+            if request.httpMethod == "POST" && path == "/api/reading" {
+                switch posts.next() {
+                case 1:
+                    return .http(status: 200, headers: jsonHeaders(), body: first)
+                case 2:
+                    return .http(status: 502, headers: jsonHeaders(), body: Data(#"{"error":"抓取失败"}"#.utf8))
+                default:
+                    return .http(status: 200, headers: jsonHeaders(), body: last)
+                }
+            }
+            return .http(status: 500, body: Data("unexpected \(request.httpMethod ?? "") \(path)".utf8))
+        }
+        TodoAPI.session = StubURLProtocol.makeSession()
+        pasteboard.clearContents()
+        pasteboard.setString(
+            "https://example.com/a\nhttps://example.com/b\nhttps://example.com/c",
+            forType: .string
+        )
+        let state = AppState()
+        try await waitUntil { !state.isLoading && state.board?.rev == 1 }
+
+        let outcome = await state.addReadingFromClipboard()
+        guard case .batch(let added, let failures) = outcome else {
+            XCTFail("expected .batch, got \(outcome)")
+            return
+        }
+        XCTAssertEqual(added.map(\.url), ["https://example.com/a", "https://example.com/c"])
+        XCTAssertEqual(failures.map(\.url), ["https://example.com/b"])
+        XCTAssertTrue(failures.first?.message.contains("抓取失败") == true)
+        XCTAssertEqual(posts.value, 3, "a failed item must not stop the links after it")
+        XCTAssertEqual(state.readingList.map(\.url), ["https://example.com/c", "https://example.com/a"])
+        XCTAssertEqual(state.actionNotice, "成功 2 条，失败 1 条")
+        XCTAssertTrue(state.errorText?.contains("成功 2 条，失败 1 条") == true)
+        XCTAssertTrue(state.errorText?.contains("https://example.com/b") == true)
+        XCTAssertFalse(state.addingReading)
+    }
+
+    func testClipboardBatchKeepsConcurrencyGuard() async throws {
+        let oldSession = TodoAPI.session
+        let pasteboard = NSPasteboard.general
+        let oldClipboard = pasteboard.string(forType: .string)
+        defer {
+            TodoAPI.session = oldSession
+            StubURLProtocol.reset()
+            pasteboard.clearContents()
+            if let oldClipboard { pasteboard.setString(oldClipboard, forType: .string) }
+        }
+        let initial = boardJSON(rev: 1)
+        let first = boardJSON(
+            rev: 2,
+            readingListJSON: #"[{"url":"https://example.com/a","title":"第一篇"}]"#
+        )
+        let last = boardJSON(
+            rev: 3,
+            readingListJSON: #"""
+            [
+              {"url":"https://example.com/c","title":"第三篇"},
+              {"url":"https://example.com/a","title":"第一篇"}
+            ]
+            """#
+        )
+        let posts = LockedCounter()
+        StubURLProtocol.install { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET" && path == "/api/todo" {
+                return .http(status: 200, headers: jsonHeaders(), body: initial)
+            }
+            if request.httpMethod == "POST" && path == "/api/reading" {
+                return posts.next() == 1
+                    ? .hold
+                    : .http(status: 200, headers: jsonHeaders(), body: last)
+            }
+            return .http(status: 500, body: Data("unexpected \(request.httpMethod ?? "") \(path)".utf8))
+        }
+        TodoAPI.session = StubURLProtocol.makeSession()
+        pasteboard.clearContents()
+        pasteboard.setString("https://example.com/a\nhttps://example.com/c", forType: .string)
+        let state = AppState()
+        try await waitUntil { !state.isLoading && state.board?.rev == 1 }
+
+        let batch = Task { await state.addReadingFromClipboard() }
+        try await waitUntil { StubURLProtocol.heldCount == 1 && state.addingReading }
+        let second = await state.addReadingFromClipboard()
+        guard case .failed(let message) = second else {
+            XCTFail("a second batch must be refused while one is running, got \(second)")
+            return
+        }
+        XCTAssertTrue(message.contains("正在添加另一条链接"), message)
+        XCTAssertEqual(posts.value, 1, "the refused call must not send another request")
+        XCTAssertEqual(StubURLProtocol.heldCount, 1)
+
+        StubURLProtocol.releaseHeld(.http(status: 200, headers: jsonHeaders(), body: first)) { request in
+            request.httpMethod == "POST" && request.url?.path == "/api/reading"
+        }
+        let outcome = await batch.value
+        guard case .batch(let added, let failures) = outcome else {
+            XCTFail("expected .batch, got \(outcome)")
+            return
+        }
+        XCTAssertEqual(added.map(\.url), ["https://example.com/a", "https://example.com/c"])
+        XCTAssertTrue(failures.isEmpty)
+        try await waitUntil { !state.addingReading }
+        XCTAssertEqual(posts.value, 2)
+    }
+}
+
+@MainActor
 final class MenuReadingTests: XCTestCase {
     func testMenuBarClipboardActionReachesPostReadingAndPresentsOutcome() async throws {
         let oldSession = TodoAPI.session

@@ -6,25 +6,32 @@ enum ReadingLink {
     /// Whether a string is a complete http(s) URL with a host. Other schemes (ftp, file, javascript) are refused.
     static func isHTTP(_ raw: String) -> Bool {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(where: { $0.isWhitespace }) else { return false }
         guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), let host = url.host else {
             return false
         }
         return (scheme == "http" || scheme == "https") && !host.isEmpty
     }
 
-    /// The first http(s) link in the clipboard text, whether the clipboard holds only a URL or a sentence around it.
-    static func firstHTTPURL(in text: String) -> String? {
+    /// Every http(s) link in the clipboard text, in the order they appear.
+    static func httpURLs(in text: String) -> [String] {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if isHTTP(trimmed) { return trimmed }
+        guard !trimmed.isEmpty else { return [] }
+        if isHTTP(trimmed) { return [trimmed] }
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
-            return nil
+            return trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter(isHTTP)
         }
         let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
-        for match in detector.matches(in: trimmed, options: [], range: range) {
-            if let url = match.url?.absoluteString, isHTTP(url) { return url }
+        let found = detector.matches(in: trimmed, options: [], range: range).compactMap { match -> String? in
+            guard let url = match.url?.absoluteString, isHTTP(url) else { return nil }
+            return url
         }
-        return nil
+        return found.isEmpty ? trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init).filter(isHTTP) : found
+    }
+
+    /// The first http(s) link in the clipboard text, whether the clipboard holds only a URL or a sentence around it.
+    static func firstHTTPURL(in text: String) -> String? {
+        httpURLs(in: text).first
     }
 
     /// A cover path on the board (``/covers/<name>``) resolved against the board's address.

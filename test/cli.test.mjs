@@ -4,7 +4,9 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { freePort, startServer } from "./helpers.mjs";
@@ -13,12 +15,16 @@ import { startReadingFixture } from "./reading-fixture.mjs";
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "cli", "todo.mjs");
 let srv;
 
-function run(args, { url = srv.base, env = {} } = {}) {
+function run(args, { url = srv.base, env = {}, input } = {}) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [CLI, ...args, "--url", url], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
+    const p = spawn(process.execPath, [CLI, ...args, "--url", url], {
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      env: { ...process.env, ...env },
+    });
     let out = "", err = "";
     p.stdout.on("data", (s) => (out += s));
     p.stderr.on("data", (s) => (err += s));
+    if (input !== undefined) p.stdin.end(input);
     p.on("close", (code) => resolve({ code, out, err }));
   });
 }
@@ -164,6 +170,72 @@ test("read：走服务端 POST /api/reading；reads 从 GET /api/todo 看到同�
     assert.match(reads.out, /测试站/);
     assert.match(reads.out, new RegExp(url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   } finally {
+    await fixture.close();
+  }
+});
+
+test("read 多链接：逐条添加，失败不阻断，报告每条结果", async () => {
+  const fixture = await startReadingFixture();
+  try {
+    const first = fixture.post("a");
+    const bad = fixture.post("untitled");
+    const last = fixture.post("b");
+
+    const r = await run(["read", first, bad, last, "--json"]);
+    assert.equal(r.code, 1, "partial failure exits non-zero");
+    const j = JSON.parse(r.out);
+    assert.equal(j.ok, false);
+    assert.equal(j.error, "加了 2 条，失败 1 条");
+    assert.equal(j.added, 2);
+    assert.equal(j.failed, 1);
+    assert.deepEqual(j.results.map((x) => x.ok), [true, false, true]);
+    assert.equal(j.results[0].title, "第一篇");
+    assert.equal(j.results[1].url, bad);
+    assert.match(j.results[1].error, /找不到标题/);
+    assert.equal(j.results[2].title, "第二篇");
+
+    const todo = await (await fetch(`${srv.base}/api/todo`)).json();
+    assert.ok(todo.extras.readingList.some((e) => e.url === first));
+    assert.ok(todo.extras.readingList.some((e) => e.url === last));
+
+    const h = await run(["read", first, bad, last, "--no-color"]);
+    assert.equal(h.code, 1);
+    assert.match(h.out, /加了：第一篇/);
+    assert.match(h.out, /失败：/);
+    assert.match(h.out, /找不到标题/);
+    assert.match(h.out, /加了 2 条，失败 1 条/);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("read - / --file：逐行读链接，忽略空行和 # 注释", async () => {
+  const fixture = await startReadingFixture();
+  const dir = mkdtempSync(join(tmpdir(), "todo-read-links-"));
+  try {
+    const a = fixture.post("a");
+    const b = fixture.post("b");
+    const stdinRun = await run(["read", "-", "--json"], { input: `# 注释\n\n${a}\n  ${b}  \n` });
+    assert.equal(stdinRun.code, 0, stdinRun.err);
+    const sj = JSON.parse(stdinRun.out);
+    assert.equal(sj.ok, true);
+    assert.equal(sj.added, 2);
+    assert.equal(sj.failed, 0);
+    assert.deepEqual(sj.results.map((x) => x.title), ["第一篇", "第二篇"]);
+
+    const c = fixture.post("cli");
+    const d = fixture.post("rel");
+    const file = join(dir, "links.txt");
+    writeFileSync(file, `# 文件里的注释\n\n${c}\n${d}\n`);
+    const fileRun = await run(["read", "--file", file, "--json"]);
+    assert.equal(fileRun.code, 0, fileRun.err);
+    const fj = JSON.parse(fileRun.out);
+    assert.equal(fj.ok, true);
+    assert.equal(fj.added, 2);
+    assert.equal(fj.failed, 0);
+    assert.deepEqual(fj.results.map((x) => x.title), ["CLI 加的文章", "相对封面"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
     await fixture.close();
   }
 });
