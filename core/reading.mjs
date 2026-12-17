@@ -4,6 +4,8 @@
 // The title and the cover are read from the page's own metadata (og:title, msg_title for WeChat; og:image, msg_cdn_url
 // for WeChat) because that is what the article itself says it is. A page without either is not an article we can list.
 
+import { renderInBrowser } from "./browser.mjs";
+
 /** The browser a page expects; some hosts answer differently to a bare fetch */
 export const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -28,6 +30,46 @@ const mediaType = (response) => (response.headers.get("content-type") ?? "").spl
 
 async function cancelBody(response) {
   try { await response.body?.cancel(); } catch {}
+}
+
+// A site that answers with a bot challenge (Vercel's checkpoint, Cloudflare's interstitial) is not broken and not
+// rate limited: it wants a browser. A plain fetch cannot pass that, so the error has to say so.
+const CHALLENGE_MARKERS = [
+  "security checkpoint",
+  "just a moment",
+  "checking your browser",
+  "cf-browser-verification",
+  "enable javascript and cookies",
+];
+
+function looksLikeChallenge(text) {
+  const lower = String(text ?? "").toLowerCase();
+  return CHALLENGE_MARKERS.some((marker) => lower.includes(marker));
+}
+
+/** Reads the first few kilobytes of a response and gives the rest of it back */
+async function readHead(response, maxBytes = 4096) {
+  if (!response.body) {
+    try { return (await response.text()).slice(0, maxBytes); } catch { return ""; }
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      size += value.byteLength;
+      if (size >= maxBytes) break;
+    }
+  } catch {
+  } finally {
+    try { await reader.cancel(); } catch {}
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, size).toString("utf8");
 }
 
 function binaryKind(bytes) {
@@ -205,22 +247,74 @@ export async function fetchPage(url, timeoutMs = 20_000) {
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!r.ok) {
-    await cancelBody(r);
+    // A bot challenge answers with an error status and a page that asks for a browser. Read a little of it to tell
+    // "the site is blocking us" from "the link is broken": the two need different advice.
+    const head = await readHead(r);
+    if (looksLikeChallenge(head) || (r.headers.get("x-vercel-mitigated") ?? "") === "challenge") {
+      const error = new Error(`这个站点挡了自动抓取（机器人验证），抓不到标题`);
+      error.challenge = true;
+      throw error;
+    }
     throw new Error(`${url} 返回 HTTP ${r.status}`);
   }
   const bytes = await readPage(r, url);
   return new TextDecoder("utf-8").decode(bytes);
 }
 
-/** The article behind a link: its HTML and the URL the HTML came from.
+/** Whether the browser fallback may run. The tests turn it off so they never open a browser. */
+function browserFallbackAllowed() {
+  return (process.env.TODO_READING_FALLBACK ?? "browser").toLowerCase() !== "none";
+}
+
+/** The article behind a link, rendered by a browser: for the sites a plain fetch cannot read. */
+async function fetchWithBrowser(url, timeoutMs) {
+  if (!browserFallbackAllowed()) return null;
+  const rendered = await renderInBrowser(url, { timeoutMs: Math.max(timeoutMs, 20_000) });
+  if (!rendered) return null;
+  const title = titleOf(rendered.dom);
+  if (!title) return null;
+  return {
+    title,
+    coverUrl: coverOf(rendered.dom, url),
+    coverBytes: rendered.screenshot,
+    source: sourceOf(rendered.dom, url),
+    url,
+    viaBrowser: true,
+  };
+}
+
+/** The article behind a link: its title, its cover and its source.
  *
  * An arXiv PDF link is answered by its abs page: the PDF carries no title we can read, and downloading several
- * megabytes of PDF only to find that out is wasteful. */
+ * megabytes of PDF only to find that out is wasteful.
+ *
+ * A site that answers with a bot challenge wants a browser, and a plain fetch is not one. Then the proxy reads the
+ * page instead and can hand back a picture of it. */
 export async function fetchArticle(url, timeoutMs = 20_000) {
   const abs = absUrlFor(url);
   const pageUrl = abs ?? url;
-  const html = await fetchPage(pageUrl, timeoutMs);
-  return { html, url: pageUrl };
+  try {
+    const html = await fetchPage(pageUrl, timeoutMs);
+    return {
+      title: titleOf(html),
+      coverUrl: coverOf(html, pageUrl),
+      coverBytes: null,
+      source: sourceOf(html, pageUrl),
+      url: pageUrl,
+      viaProxy: false,
+    };
+  } catch (err) {
+    if (!err.challenge) throw err;
+    // The site wants a browser, and a plain fetch is not one. A local headless Chrome is one, and it takes the same
+    // network path as the user's browser: the page that opens for them opens here too.
+    const rendered = await fetchWithBrowser(pageUrl, timeoutMs);
+    if (!rendered) {
+      const error = new Error(`${err.message}；换个能直接打开的地址，或者把标题贴给我`);
+      error.challenge = true;
+      throw error;
+    }
+    return rendered;
+  }
 }
 
 /** Downloads an image and returns its bytes */

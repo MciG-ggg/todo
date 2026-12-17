@@ -7,6 +7,11 @@ import { startServer } from "./helpers.mjs";
 import { COVER_BYTES, COVER_GIF_BYTES, startReadingFixture } from "./reading-fixture.mjs";
 import { coverExt } from "../core/covers.mjs";
 import { absUrlFor } from "../core/reading.mjs";
+import { renderInBrowser } from "../core/browser.mjs";
+
+// The fallback for a site that blocks a plain fetch opens a browser. The tests must not reach the outside world and
+// must not open a browser, so the fallback is off here; the browser itself is tested on its own below.
+process.env.TODO_READING_FALLBACK = "none";
 
 let srv;
 let fixture;
@@ -127,6 +132,17 @@ test("相对路径的 og:image 按页面地址解析，封面照常落盘", asyn
   const cover = await fetch(srv.base + entry.cover);
   assert.equal(cover.status, 200);
   assert.deepEqual(Buffer.from(await cover.arrayBuffer()), COVER_BYTES);
+});
+
+test("浏览器兜底：没有浏览器时安静地失败，不抛异常", async () => {
+  assert.equal(await renderInBrowser("https://example.com", { chrome: "/nonexistent/chrome" }), null);
+});
+
+test("挡抓的站点：报清楚的错，不是「返回 HTTP 429」", async () => {
+  const { status, body } = await req("POST", "/api/reading", { url: fixture.post("challenge") });
+  assert.equal(status, 502);
+  assert.match(body.error, /机器人验证/);
+  assert.doesNotMatch(body.error, /HTTP 429/);
 });
 
 test("URL 校验：畸形、非 http(s) 和超过 4096 字符的链接都在参数边界返回 400", async () => {

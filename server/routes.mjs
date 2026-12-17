@@ -5,7 +5,7 @@
 // each in one transaction (mutate), records who made the change and returns the whole updated document.
 import * as L from "../lib.mjs";
 import { syncCanvas, syncing, readState } from "../canvas-sync.mjs";
-import { absUrlFor, fetchArticle, fetchImage, titleOf, coverOf, sourceOf } from "../core/reading.mjs";
+import { absUrlFor, fetchArticle, fetchImage } from "../core/reading.mjs";
 import { saveCover } from "../core/covers.mjs";
 export { EDITS, match } from "../core/edits.mjs";
 
@@ -33,23 +33,22 @@ async function addReading(body, actor) {
     // A link that is not an article (a PDF, a binary file) is the caller's problem: 400. A failed fetch is ours: 502.
     throw L.fail(err.notArticle ? 400 : 502, err.message);
   }
-  const page = article.html;
-  const title = String(body?.title ?? "").trim() || titleOf(page);
+  const title = String(body?.title ?? "").trim() || article.title;
   if (!title) throw L.fail(400, `这个页面里找不到标题：${url}`);
   let cover = "";
-  // arXiv's abs page offers its site logo as og:image: that is arXiv's logo, not the paper's cover, but a picture is
-  // better than an empty card, so it is kept.
-  const image = coverOf(page, article.url);
-  if (image) {
-    try {
-      const bytes = await fetchImage(image);
-      cover = saveCover(bytes);
-    } catch {
+  if (article.coverUrl) {
+    // arXiv's abs page offers its site logo as og:image: that is arXiv's logo, not the paper's cover, but a picture
+    // is better than an empty card, so it is kept.
+    try { cover = saveCover(await fetchImage(article.coverUrl)); } catch {
       // A missing cover does not refuse the link: the entry still lists, just without a picture.
       cover = "";
     }
   }
-  const entry = { url, title, cover, source: sourceOf(page, article.url), addedAt: new Date().toISOString() };
+  if (!cover && article.coverBytes) {
+    // The site's own image is behind the same block as the page: the picture the browser took of the page is the cover.
+    try { cover = saveCover(article.coverBytes); } catch { cover = ""; }
+  }
+  const entry = { url, title, cover, source: article.source, addedAt: new Date().toISOString() };
   return L.mutate((doc) => {
     const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
     // The same paper twice is one entry: an arXiv PDF link and its abs page are the same paper.

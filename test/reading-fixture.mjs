@@ -87,6 +87,12 @@ export async function startReadingFixture() {
       res.end(Buffer.from("%PDF-1.7\nnot really a paper\n"));
       return;
     }
+    if (path === "/post/challenge") {
+      // A bot challenge: an error status and a page that asks for a browser
+      res.writeHead(429, { "content-type": "text/html; charset=utf-8", "x-vercel-mitigated": "challenge" });
+      res.end("<!doctype html><html><head><title>Vercel Security Checkpoint</title></head><body>spinner</body></html>");
+      return;
+    }
     if (path === "/post/untitled") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end("<html><body>no title here</body></html>");
