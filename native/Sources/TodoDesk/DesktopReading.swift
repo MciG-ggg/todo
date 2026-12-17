@@ -334,81 +334,102 @@ struct ReadingCard: View {
     }
 }
 
-/// The menu-bar popover's reading strip: the latest few articles, and the clipboard add button.
+/// The menu-bar popover's reading strip: every unread article in a list that scrolls, and the clipboard add button.
 struct MenuReadingSection: View {
     @ObservedObject var state: AppState
 
-    private var recent: [ReadingEntry] { Array(state.readingList.prefix(3)) }
+    /// The strip grows with the articles and stops at a height the popover can spare; past that it scrolls.
+    private static let rowHeight: CGFloat = 22
+    private static let maxHeight: CGFloat = 168
+
+    private var listHeight: CGFloat {
+        min(CGFloat(state.readingList.count) * Self.rowHeight + 4, Self.maxHeight)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: "newspaper")
-                    .font(.system(size: 10))
-                Text("阅读")
-                    .font(.system(size: 11, weight: .semibold))
-                if !state.readingList.isEmpty {
-                    Text("\(state.readingList.count)")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    Task { await state.addReadingFromClipboard() }
-                } label: {
-                    Label(state.addingReading ? "抓取中…" : "从剪贴板添加", systemImage: "plus")
-                        .font(.system(size: 10))
-                }
-                .buttonStyle(.borderless)
-                .disabled(state.addingReading)
-            }
-            if recent.isEmpty {
+            header
+            if state.readingList.isEmpty {
                 Text("没有未读文章。把链接复制到剪贴板，再点「从剪贴板添加」。")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(recent) { entry in
-                    HStack(spacing: 4) {
-                        Button {
-                            ReadingLink.open(entry.url)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(entry.title)
-                                    .font(.system(size: 11))
-                                    .lineLimit(1)
-                                if let source = entry.source, !source.isEmpty {
-                                    Text("· \(source)")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .contentShape(Rectangle())
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(state.readingList) { entry in
+                            row(entry)
                         }
-                        .buttonStyle(.plain)
-                        .help(entry.url)
-
-                        Button {
-                            Task { await state.closeReading(url: entry.url) }
-                        } label: {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .semibold))
-                                .frame(width: 18, height: 18)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(state.closingReadings.contains(entry.url))
-                        .help("读完关掉")
-                        .accessibilityLabel("读完关掉")
                     }
                 }
+                .frame(height: listHeight)
+                .scrollIndicators(.automatic)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "newspaper")
+                .font(.system(size: 10))
+            Text("阅读")
+                .font(.system(size: 11, weight: .semibold))
+            if !state.readingList.isEmpty {
+                Text("\(state.readingList.count)")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                Task { await state.addReadingFromClipboard() }
+            } label: {
+                Label(state.addingReading ? "抓取中…" : "从剪贴板添加", systemImage: "plus")
+                    .font(.system(size: 10))
+            }
+            .buttonStyle(.borderless)
+            .disabled(state.addingReading)
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ entry: ReadingEntry) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                ReadingLink.open(entry.url)
+            } label: {
+                HStack(spacing: 5) {
+                    Text(entry.title)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                    if let source = entry.source, !source.isEmpty {
+                        Text("· \(source)")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(entry.url)
+
+            Button {
+                Task { await state.closeReading(url: entry.url) }
+            } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(state.closingReadings.contains(entry.url))
+            .help("读完关掉")
+            .accessibilityLabel("读完关掉")
+        }
     }
 }
