@@ -486,7 +486,10 @@ final class TodoDeskTests: XCTestCase {
         XCTAssertFalse(titles.contains("上周做完"))
     }
 
-    func testTodayLeavesDailyCheckInsOut() {
+    func testTodayIncludesScheduledUncheckedCheckIns() {
+        let now = Date()
+        let today = BoardLogic.jscalendarWeekday(now)
+        let otherDay = (today + 1) % 7
         let section = BoardSection(id: "s", title: "今天", order: 0)
         let group = BoardGroup(id: "g", section: "s", title: "今天", order: 0)
         var habit = BoardItem(id: "h", group: "g", title: "锻炼", status: "todo")
@@ -494,23 +497,37 @@ final class TodoDeskTests: XCTestCase {
         habit.createdAt = "2020-01-01T00:00:00Z"
         var doingHabit = BoardItem(id: "b", group: "g", title: "练贝斯", status: "doing")
         doingHabit.repeatRule = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
+        var checked = BoardItem(id: "c", group: "g", title: "已打卡", status: "todo")
+        checked.repeatRule = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
+        checked.doneDates = [BoardLogic.ymd(now)]
+        var checkedDoing = BoardItem(id: "cd", group: "g", title: "已打卡但在做", status: "doing")
+        checkedDoing.repeatRule = BoardRepeat(days: [0, 1, 2, 3, 4, 5, 6], time: nil)
+        checkedDoing.doneDates = [BoardLogic.ymd(now)]
+        var offToday = BoardItem(id: "o", group: "g", title: "今天不打卡", status: "doing")
+        offToday.repeatRule = BoardRepeat(days: [otherDay], time: nil)
         var due = BoardItem(id: "d", group: "g", title: "写报告", status: "todo")
-        due.due = BoardLogic.ymd(Date())
+        due.due = BoardLogic.ymd(now)
         let doing = BoardItem(id: "w", group: "g", title: "在做", status: "doing")
         let parked = BoardItem(id: "p", group: "g", title: "顺手", status: "todo")
         let board = Board(
             rev: 1,
             sections: [section],
             groups: [group],
-            items: [habit, doingHabit, due, doing, parked],
+            items: [habit, doingHabit, checked, checkedDoing, offToday, due, doing, parked],
             places: []
         )
-        let titles = BoardLogic.todayItems(board).map(\.title)
-        XCTAssertFalse(titles.contains("锻炼"))
-        XCTAssertFalse(titles.contains("练贝斯"))
+        let titles = BoardLogic.todayItems(board, now: now).map(\.title)
+        XCTAssertTrue(titles.contains("锻炼"))
+        XCTAssertTrue(titles.contains("练贝斯"))
+        XCTAssertFalse(titles.contains("已打卡"))
+        XCTAssertFalse(titles.contains("已打卡但在做"), "a checked-in repeat item must not fall through to the other rules")
+        XCTAssertFalse(titles.contains("今天不打卡"), "a repeat item not scheduled today must stay out")
         XCTAssertTrue(titles.contains("写报告"))
         XCTAssertTrue(titles.contains("在做"))
         XCTAssertTrue(titles.contains("顺手"))
+        let finished = BoardLogic.finishedToday(board, now: now).map(\.title)
+        XCTAssertTrue(finished.contains("已打卡"))
+        XCTAssertTrue(finished.contains("已打卡但在做"))
     }
 
     func testAMissedDayStaysMissed() {

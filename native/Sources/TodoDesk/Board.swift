@@ -496,8 +496,8 @@ enum BoardLogic {
         return 0
     }
 
-    /// Open items for the "today" list. A recurring check-in is not one of them, even when it
-    /// lives in a section called 今天, is marked doing, or still has a missed day.
+    /// Open items for the "today" list. A recurring item appears only when it is scheduled
+    /// today and not checked in for today; checked-in items show under finishedToday.
     static func todayItems(_ board: Board, now: Date = Date()) -> [BoardItem] {
         let todaySectionIDs = Set(
             sortedSections(board)
@@ -507,7 +507,9 @@ enum BoardLogic {
         let sectionOfGroup = Dictionary(uniqueKeysWithValues: board.groups.map { ($0.id, $0.section) })
         return board.items.filter { item in
             guard openStatuses.contains(item.status) else { return false }
-            if let days = item.repeatRule?.days, !days.isEmpty { return false }
+            if let state = repeatState(item, now: now) {
+                return state.scheduled && !state.doneToday
+            }
             if item.status == "doing" { return true }
             if let section = sectionOfGroup[item.group], todaySectionIDs.contains(section) { return true }
             if let due = dueInfo(item.due, now: now), due.days <= 0 { return true }
