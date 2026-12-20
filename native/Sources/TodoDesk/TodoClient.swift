@@ -133,6 +133,11 @@ enum TodoAPI {
         try await perform(method: "POST", path: "api/reading/done", body: ["url": url])
     }
 
+    /// Puts a read article back into the unread list by clearing its readAt. Its place and other fields stay.
+    static func unreadReading(url: String) async throws -> Board {
+        try await perform(method: "POST", path: "api/reading/unread", body: ["url": url])
+    }
+
     private static func perform(
         method: String,
         path: String,

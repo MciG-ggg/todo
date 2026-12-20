@@ -86,6 +86,10 @@ final class AppState: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var addingReading = false
     @Published private(set) var closingReadings: Set<String> = []
+    /// The article just marked read, while its 5-second undo is still on screen.
+    @Published private(set) var readingUndo: ReadingUndo?
+    private var readingUndoTask: Task<Void, Never>?
+    private var undoingReading = false
     @Published private(set) var completing: Set<String> = []
     /// True while a new item is being sent, so a second Enter does not add it twice.
     @Published private(set) var isAdding = false
@@ -210,6 +214,12 @@ final class AppState: ObservableObject {
     struct ReadingFailure: Equatable {
         let url: String
         let message: String
+    }
+
+    /// A read article that can still be put back for a few seconds.
+    struct ReadingUndo: Equatable {
+        let url: String
+        let title: String
     }
 
     enum ReadingOutcome {
@@ -363,6 +373,50 @@ final class AppState: ObservableObject {
                 refreshQueued = true
             }
             actionNotice = "已读完：\(entry?.title ?? link)"
+            clearNoticeLater()
+            readingUndoTask?.cancel()
+            readingUndo = ReadingUndo(url: link, title: entry?.title ?? link)
+            readingUndoTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.readingUndo = nil
+            }
+            return true
+        } catch {
+            if generation == boardGeneration {
+                errorText = error.localizedDescription
+                actionNotice = nil
+            }
+            return false
+        }
+    }
+
+    /// Puts the article just marked read back into the unread list.
+    @discardableResult
+    func undoCloseReading() async -> Bool {
+        guard let undo = readingUndo, !undoingReading else { return false }
+        undoingReading = true
+        boardGeneration += 1
+        isLoading = false
+        let generation = boardGeneration
+        defer {
+            undoingReading = false
+            if refreshQueued { refresh() }
+        }
+        do {
+            let board = try await TodoAPI.unreadReading(url: undo.url)
+            if generation == boardGeneration {
+                refreshQueued = false
+                applyBoard(board)
+                lastUpdated = Date()
+                errorText = nil
+                notifyBoardObservers()
+            } else {
+                refreshQueued = true
+            }
+            readingUndoTask?.cancel()
+            readingUndo = nil
+            actionNotice = "已恢复未读：\(undo.title)"
             clearNoticeLater()
             return true
         } catch {
@@ -596,13 +650,14 @@ final class AppState: ObservableObject {
         timer?.invalidate()
         refreshTask?.cancel()
         noticeTask?.cancel()
+        readingUndoTask?.cancel()
         for task in strikeTasks.values {
             task.cancel()
         }
     }
 
     func refresh() {
-        if addingReading || !closingReadings.isEmpty {
+        if addingReading || undoingReading || !closingReadings.isEmpty {
             refreshQueued = true
             return
         }

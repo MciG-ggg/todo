@@ -665,6 +665,40 @@ final class ReadingTests: XCTestCase {
         XCTAssertNil(ReadingLink.coverURL(for: "", base: base))
         XCTAssertNil(ReadingLink.coverURL(for: nil, base: base))
     }
+
+    func testClipboardLinksAreDeduplicatedInOrder() {
+        XCTAssertEqual(
+            ReadingLink.httpURLs(in: "https://example.com/a https://example.com/b https://example.com/a\nhttps://example.com/c"),
+            ["https://example.com/a", "https://example.com/b", "https://example.com/c"]
+        )
+    }
+
+    func testDisplaySourceFallsBackToHostWithoutWWW() {
+        let withSource = ReadingEntry(url: "https://www.example.com/post", title: "一", source: "示例站")
+        XCTAssertEqual(ReadingLink.displaySource(for: withSource), "示例站")
+
+        let blankSource = ReadingEntry(url: "https://www.example.com/post", title: "二", source: "  ")
+        XCTAssertEqual(ReadingLink.displaySource(for: blankSource), "example.com")
+
+        let noSource = ReadingEntry(url: "https://arxiv.org/abs/2501.00001", title: "三", source: nil)
+        XCTAssertEqual(ReadingLink.displaySource(for: noSource), "arxiv.org")
+    }
+
+    func testReadingSortAndFilter() {
+        let entries = [
+            ReadingEntry(url: "https://b.example/1", title: "Beta", source: "Beta"),
+            ReadingEntry(url: "https://a.example/2", title: "Alpha", source: "Alpha"),
+            ReadingEntry(url: "https://a.example/3", title: "Gamma", source: "Alpha"),
+        ]
+        XCTAssertEqual(ReadingSort.sorted(entries, by: .newest).map(\.url), ["https://b.example/1", "https://a.example/2", "https://a.example/3"])
+        XCTAssertEqual(ReadingSort.sorted(entries, by: .oldest).map(\.url), ["https://a.example/3", "https://a.example/2", "https://b.example/1"])
+        XCTAssertEqual(ReadingSort.sorted(entries, by: .source).map(\.url), ["https://a.example/2", "https://a.example/3", "https://b.example/1"])
+        XCTAssertEqual(ReadingSort.sorted(entries, by: .title).map(\.url), ["https://a.example/2", "https://b.example/1", "https://a.example/3"])
+
+        XCTAssertEqual(ReadingSort.filtered(entries, query: "alpha").map(\.url), ["https://a.example/2", "https://a.example/3"])
+        XCTAssertEqual(ReadingSort.filtered(entries, query: "b.example").map(\.url), ["https://b.example/1"])
+        XCTAssertEqual(ReadingSort.filtered(entries, query: "   ").count, 3)
+    }
 }
 
 private extension Date {

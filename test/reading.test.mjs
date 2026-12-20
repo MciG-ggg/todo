@@ -99,6 +99,40 @@ test("POST /api/reading/done 保留条目并写入 readAt；remove 删除；找�
   assert.ok(missingDone.body.error.includes("https://example.com/not-in-list"));
 });
 
+test("POST /api/reading/unread 清掉 readAt、保留位置和其它字段；找不到返回 404", async () => {
+  const url = fixture.post("cli");
+  const added = await req("POST", "/api/reading", { url });
+  assert.equal(added.status, 200);
+  const beforeEntry = added.body.extras.readingList.find((e) => e.url === url);
+  const done = await req("POST", "/api/reading/done", { url });
+  assert.equal(done.status, 200);
+  const readEntry = done.body.extras.readingList.find((e) => e.url === url);
+  assert.ok(readEntry.readAt, "done writes readAt");
+
+  const unread = await req("POST", "/api/reading/unread", { url }, { "x-actor": "dsh" });
+  assert.equal(unread.status, 200);
+  const entry = unread.body.extras.readingList.find((e) => e.url === url);
+  assert.ok(entry, "the entry stays in the list");
+  assert.equal("readAt" in entry, false, "readAt is removed, so the entry is unread again");
+  assert.equal(entry.title, readEntry.title, "title is untouched");
+  assert.equal(entry.cover, readEntry.cover, "cover is untouched");
+  assert.equal(entry.source, readEntry.source, "source is untouched");
+  assert.equal(entry.addedAt, beforeEntry.addedAt, "addedAt is untouched");
+  assert.equal(
+    unread.body.extras.readingList.findIndex((e) => e.url === url),
+    done.body.extras.readingList.findIndex((e) => e.url === url),
+    "the entry keeps its place in the list"
+  );
+
+  const unreadAgain = await req("POST", "/api/reading/unread", { url });
+  assert.equal(unreadAgain.status, 200, "unreading an already unread entry is a no-op");
+  assert.equal(unreadAgain.body.extras.readingList.find((e) => e.url === url).readAt, undefined);
+
+  const missing = await req("POST", "/api/reading/unread", { url: "https://example.com/not-in-list" });
+  assert.equal(missing.status, 404);
+  assert.ok(missing.body.error.includes("https://example.com/not-in-list"));
+});
+
 test("抓不到标题或抓取失败要报错，不静默跳过；封面抓不到不影响加入", async () => {
   const untitled = await req("POST", "/api/reading", { url: fixture.post("untitled") });
   assert.equal(untitled.status, 400);

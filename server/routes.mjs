@@ -84,6 +84,25 @@ function doneReading(body, actor) {
 }
 doneReading.needsBody = true;
 
+function unreadReading(body, actor) {
+  const url = readingURL(body?.url);
+  const key = readingKey(url);
+  return L.mutate((doc) => {
+    const list = Array.isArray(doc.extras?.readingList) ? doc.extras.readingList : [];
+    let found = false;
+    const next = list.map((entry) => {
+      if (readingKey(entry?.url ?? "") !== key) return entry;
+      found = true;
+      if (entry.readAt === undefined) return entry;
+      const { readAt, ...rest } = entry;
+      return rest;
+    });
+    if (!found) throw L.fail(404, `阅读清单里没有这条链接：${url}`);
+    return L.patchExtras(doc, { readingList: next });
+  }, actor);
+}
+unreadReading.needsBody = true;
+
 function removeReading(body, actor) {
   const url = readingURL(body?.url);
   const key = readingKey(url);
@@ -101,6 +120,7 @@ export const HANDLERS = {
   "GET /api/todo": () => L.load(),
   "POST /api/reading": addReading,
   "POST /api/reading/done": doneReading,
+  "POST /api/reading/unread": unreadReading,
   "POST /api/reading/remove": removeReading,
   // Canvas assignment sync: the state of the last run; read Canvas once and merge it in (only one run at a time: clicking again
   // gets the result of the same run)
